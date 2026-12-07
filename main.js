@@ -6,12 +6,12 @@ import {
   buildWorld, groundHeight, clamp, lerp, createOrnament, createOrnamentPreview,
   ORNAMENT_SHAPES, ORNAMENT_SHAPE_LABEL, ORNAMENT_COLORS, ORNAMENT_COLOR_LABEL,
   ORNAMENT_PATTERNS, ORNAMENT_PATTERN_LABEL,
-} from './world.js?v=20261208co7';
+} from './world.js?v=20261208co8';
 import {
   SPECIES, SPECIES_LABEL, SPECIES_EMOJI, FUR_TONES, SCARF_COLORS, SCARF_NAMES,
   HAT_TYPES, HAT_NAMES, HAT_NAMES_DEER, PRESETS, randomStyle, normalizeStyle,
   styleKey, buildPet, animateDeer,
-} from './characters.js?v=20261208co7';
+} from './characters.js?v=20261208co8';
 
 
 /* ------------------------------------------------------------------ DOM */
@@ -1977,16 +1977,7 @@ function sweepOldSnow(now = Date.now()) {
 }
 setInterval(() => { sweepOldSnow(); }, 60 * 1000);
 
-const SAMPLE_ORNAMENTS = [
-  { id: 'sample-1', nickname: '겨울 광장', message: '올해도 모두 고생 많으셨어요 🎄', shape: 'star', color: 'gold', pattern: 'glitter', slot_index: 4 },
-  { id: 'sample-2', nickname: '코코아', message: '연말엔 역시 따뜻한 코코아랑 마시멜로!', shape: 'ball', color: 'red', pattern: 'stripe', slot_index: 18 },
-  { id: 'sample-3', nickname: '산타', message: '내년에도 우리 팀 파이팅 ✨', shape: 'snow', color: 'sky', pattern: 'plain', slot_index: 33 },
-  { id: 'sample-4', nickname: '루돌프', message: '메리 크리스마스, 모두 행복한 연말 보내세요 🤍', shape: 'ribbon', color: 'pink', pattern: 'glitter', slot_index: 47 },
-  { id: 'sample-5', nickname: '트리지기', message: '한 해 마무리 잘 하시고 새해 복 많이 받으세요', shape: 'candy', color: 'mint', pattern: 'stripe', slot_index: 58 },
-  { id: 'sample-6', nickname: '눈송이', message: '트리 꼭대기 별처럼 반짝이는 연말 되기를 ⭐', shape: 'bell', color: 'silver', pattern: 'plain', slot_index: 66 },
-  { id: 'sample-7', nickname: '마시멜로', message: '덕분에 올 한 해도 즐거웠어요. 감사합니다!', shape: 'ball', color: 'mint', pattern: 'glitter', slot_index: 72 },
-  { id: 'sample-8', nickname: '연말인사', message: '겨울 광장에서 잠깐 쉬어 가세요 ☕', shape: 'star', color: 'sky', pattern: 'plain', slot_index: 79 },
-].map((o, i) => ({ ...o, created_at: new Date(Date.now() - (i + 1) * 3600 * 1000 * 7).toISOString() }));
+const SAMPLE_ORNAMENTS = [];
 
 let ornamentList = [];       // 화면에 달린 오너먼트(데이터)
 let remoteOK = false;        // 테이블 읽기/쓰기 가능 여부
