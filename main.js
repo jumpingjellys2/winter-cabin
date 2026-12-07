@@ -6,12 +6,12 @@ import {
   buildWorld, groundHeight, clamp, lerp, createOrnament, createOrnamentPreview,
   ORNAMENT_SHAPES, ORNAMENT_SHAPE_LABEL, ORNAMENT_COLORS, ORNAMENT_COLOR_LABEL,
   ORNAMENT_PATTERNS, ORNAMENT_PATTERN_LABEL,
-} from './world.js?v=20261208co1';
+} from './world.js?v=20261208co2';
 import {
   SPECIES, SPECIES_LABEL, SPECIES_EMOJI, FUR_TONES, SCARF_COLORS, SCARF_NAMES,
   HAT_TYPES, HAT_NAMES, HAT_NAMES_DEER, PRESETS, randomStyle, normalizeStyle,
   styleKey, buildPet, animateDeer,
-} from './characters.js?v=20261208co1';
+} from './characters.js?v=20261208co2';
 
 
 /* ------------------------------------------------------------------ DOM */
@@ -434,7 +434,7 @@ function meltMySnowman(s) {
   forgetSnowman(s);
   world.meltSnowman(s);
   if (s.snowId) {
-    deleteSnowRemote(s.snowId);              // 서버에서도 지운다 (12시간 보관 중이던 것)
+    deleteSnowRemote(s.snowId);              // 서버에서도 지운다 (2시간 보관 중이던 것)
     broadcast('snowmelt', { id: s.snowId }); // 다른 친구 화면에서도 즉시 녹아내리게
   } else {
     broadcast('snowman-gone', { x: +s.center.x.toFixed(2), z: +s.center.z.toFixed(2) });
@@ -490,6 +490,14 @@ function meltSnowDuckByTap(d) {
 }
 
 function spawnSnowDuck(x, z, rot, mine = true, remember = true, shared = false, opt = {}) {
+  /* 인당 5개 제한 — 내가 새로 만드는 눈오리일 때만, 가장 오래된 내 눈오리를 먼저 치운다 */
+  if (mine && remember) {
+    const myLive = (world.ducks || []).filter((d) => d && d.mine && d.melting == null);
+    if (myLive.length >= MY_SNOW_MAX) {
+      myLive.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      meltSnowDuckByTap(myLive[0]); // DELETE + snowmelt 방송 + 기기 저장 제거까지
+    }
+  }
   const rec = world.addSnowDuck({ x, z, rot, mine });
   if (!rec) return null;
   rec.info = { x: +Number(x).toFixed(2), z: +Number(z).toFixed(2), rot: +Number(rot || 0).toFixed(3) };
@@ -1208,11 +1216,12 @@ function makePlayerSnowman(x, z, rot, scarf, nick, mine, species, opt = {}) {
   return rec;
 }
 
-/* ---------------------------------------------- 내 눈사람·눈오리를 기기에 저장 (12시간 유지) */
-const LS_SNOWMEN = 'wc_my_snowmen_v1';
-const LS_DUCKS = 'wc_my_snowducks_v1';
+/* ---------------------------------------------- 내 눈사람·눈오리를 기기에 저장 (2시간 유지) */
+const LS_SNOWMEN = 'co_wc_my_snowmen_v1';
+const LS_DUCKS = 'co_wc_my_snowducks_v1';
 const LS_MAX = 40;
-const SNOW_TTL_MS = 12 * 60 * 60 * 1000;
+const SNOW_TTL_MS = 2 * 60 * 60 * 1000;      // 눈사람·눈오리는 2시간만 남는다
+const MY_SNOW_MAX = 5;                        // 눈사람·눈오리 각각 인당 최대 5개
 
 /* 기기별 영구 식별자 — 서버에 올라간 눈사람이 '내 것'인지 알아보는 데 쓴다 */
 const LS_OWNER = 'co_wc_owner_id_v1';
@@ -1263,7 +1272,7 @@ function rememberSnowman(rec, data, id) {
   const list = lsLoad(LS_SNOWMEN);
   list.push(entry);
   lsSave(LS_SNOWMEN, list);
-  pushSnowRemote('snowman', entry);      // 기기 저장과 동시에 서버에도 (12시간)
+  pushSnowRemote('snowman', entry);      // 기기 저장과 동시에 서버에도 (2시간)
   return entry;
 }
 
@@ -1290,7 +1299,7 @@ function rememberDuck(rec, data) {
   const list = lsLoad(LS_DUCKS);
   list.push(entry);
   lsSave(LS_DUCKS, list);
-  pushSnowRemote('duck', entry);       // 기기 저장과 동시에 서버에도 (12시간)
+  pushSnowRemote('duck', entry);       // 기기 저장과 동시에 서버에도 (2시간)
   return entry;
 }
 
@@ -1307,7 +1316,7 @@ function forgetSnowId(id) {
   lsSave(LS_DUCKS, lsLoad(LS_DUCKS).filter((e) => !e || e.id !== id));
 }
 
-/* 페이지에 다시 들어오면 저장된 내 눈사람·눈오리를 조용히 되살린다 (12시간 이내 것만)
+/* 페이지에 다시 들어오면 저장된 내 눈사람·눈오리를 조용히 되살린다 (2시간 이내 것만)
    opt.onlyMissing = 서버에서 이미 받아온 것 말고, 서버에 못 올라간 내 것만 */
 function restoreMySnow(opt = {}) {
   const now = Date.now();
@@ -1383,6 +1392,12 @@ function buildMySnowman() {
   if (snowCount < SNOW_MAX) {
     toast(`눈밭을 걸어 눈송이 30개를 모으면 내 눈사람을 만들 수 있어요! (현재 ${snowCount}/${SNOW_MAX})`, 3000);
     return;
+  }
+  /* 인당 5개 제한 — 이미 5개면 가장 오래된 내 눈사람을 먼저 사르르 치운다 */
+  const myLive = (world.snowmen || []).filter((s) => s && s.mine && s.melting == null);
+  if (myLive.length >= MY_SNOW_MAX) {
+    myLive.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    meltMySnowman(myLive[0]);       // DELETE + snowmelt 방송 + 기기 저장 제거까지
   }
   const fx = Math.sin(player.yaw), fz = Math.cos(player.yaw);
   const x = player.pos.x + fx * 2.1;
@@ -1821,7 +1836,7 @@ const SB_HEADERS = {
   'Content-Type': 'application/json',
 };
 
-/* ---------------------------------------------- 눈사람·눈오리 공유 저장소 (서버에 12시간) */
+/* ---------------------------------------------- 눈사람·눈오리 공유 저장소 (서버에 2시간) */
 const SNOW_TABLE = 'company_snow_creations';
 const SNOW_LOAD_LIMIT = 150;
 let snowRemoteOK = null;        // null 확인 전 · true 서버 사용 중 · false 이 기기 저장만
@@ -1901,7 +1916,7 @@ function spawnDuckRow(row, id, mine, createdMs) {
   return rec;
 }
 
-/* 페이지 로드 때 서버에서 12시간 안의 눈사람·눈오리를 모두 받아 온다.
+/* 페이지 로드 때 서버에서 2시간 안의 눈사람·눈오리를 모두 받아 온다.
    테이블이 아직 없으면(404) 조용히 이 기기 저장으로 돌아간다 — 화면 오류·토스트 없음. */
 async function loadRemoteSnow() {
   if (loadingRemoteSnow) return false;
@@ -1942,7 +1957,7 @@ async function loadRemoteSnow() {
   return true;
 }
 
-/* 화면에 떠 있는 동안에도 12시간이 지난 눈사람·눈오리는 사르르 사라진다 */
+/* 화면에 떠 있는 동안에도 2시간이 지난 눈사람·눈오리는 사르르 사라진다 */
 function sweepOldSnow(now = Date.now()) {
   let n = 0;
   (world.snowmen || []).forEach((s) => {
@@ -4111,7 +4126,7 @@ paintCounts();
 paintSnow();
 buildFlakes();
 paintCharRow();
-loadRemoteSnow();          // 12시간 안에 다른 친구가 만든 눈사람·눈오리까지 서버에서 (실패하면 기기 저장으로)
+loadRemoteSnow();          // 2시간 안에 다른 친구가 만든 눈사람·눈오리까지 서버에서 (실패하면 기기 저장으로)
 if (!SKIP.has('orn')) loadOrnaments();
 stopAt(4);
 if (introNick) {

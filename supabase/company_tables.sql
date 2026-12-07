@@ -1,8 +1,7 @@
 -- ────────────────────────────────────────────────────────────────
 --  Winter Daydream · 회사 공유용 (company-winter-cabin)
 --  Supabase 대시보드 → SQL Editor 에 그대로 붙여 실행하세요.
---  · 한음이 팬 트리(winter_tree_ornaments / winter_snow_creations)와
---    완전히 분리된 회사 전용 테이블입니다.
+--  · 이 사이트가 쓰는 회사 전용 테이블 두 개를 만듭니다.
 --  · 여러 번 실행해도 안전합니다 (if not exists / drop policy if exists).
 -- ────────────────────────────────────────────────────────────────
 
@@ -39,7 +38,7 @@ create policy "company ornaments delete"
 
 grant select, insert, delete on public.company_tree_ornaments to anon, authenticated;
 
--- 2) 눈사람 · 눈오리 (12시간 동안 서버에 남김) ---------------------
+-- 2) 눈사람 · 눈오리 (2시간 동안 서버에 남김, 조회는 created_at >= 2시간 전) ---
 create table if not exists public.company_snow_creations (
   id          text        primary key,                  -- 클라이언트가 발급 (s…/d…)
   kind        text        not null,                     -- 'snowman' | 'duck'
