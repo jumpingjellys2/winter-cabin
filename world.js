@@ -2110,7 +2110,7 @@ export function buildWorld(scene, renderer) {
 
     world.interactives.sign = {
       group: sign, pos: new THREE.Vector3(sx, sy, sz), radius: 4.2,
-      board, label: '메모 목록 보기',
+      board, label: '트리 편지함',
     };
   }
 
