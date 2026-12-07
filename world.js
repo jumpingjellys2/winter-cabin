@@ -1,0 +1,2658 @@
+/*
+ * Winter Daydream (회사 공유용) — 3D 월드 빌더
+ * 광장 한가운데의 큰 크리스마스 트리 · 오두막 · 모닥불 · 눈사람 · 썰매 언덕 · 축음기 · 메모 목록 나무판
+ */
+import * as THREE from './three.module.min.js';
+
+/* ------------------------------------------------------------------ 수학 */
+export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export const lerp = (a, b, t) => a + (b - a) * t;
+export function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* --------------------------------------------------------------- 지형 높이 */
+// 광장(트리) · 모닥불 자리는 평평하게
+const FLATS = [
+  { x: 0, z: -4, r: 23, y: -0.18 },
+  { x: 10.6, z: 1.6, r: 5.2, y: 0.02 },
+  { x: -16.5, z: -17, r: 9.5, y: 0.10 },
+];
+
+export function groundHeight(x, z) {
+  let h = 0;
+  // 왼쪽 뒤편의 썰매 언덕
+  const dx = x + 30, dz = z - 6;
+  h += 8.0 * Math.exp(-(dx * dx / 500 + dz * dz / 380));
+  // 작은 둔덕들
+  h += 1.1 * Math.exp(-(((x - 19) ** 2) / 120 + ((z + 26) ** 2) / 100));
+  h += 0.85 * Math.exp(-(((x + 5) ** 2) / 90 + ((z - 20) ** 2) / 90));
+  // 잔물결
+  h += 0.20 * Math.sin(x * 0.17) * Math.cos(z * 0.15)
+     + 0.13 * Math.sin(x * 0.31 + 1.7) * Math.sin(z * 0.27 - 0.4);
+  for (const f of FLATS) {
+    const d = Math.hypot(x - f.x, z - f.z);
+    const w = 1 - smoothstep(f.r * 0.45, f.r, d);
+    h = lerp(h, f.y, w * 0.96);
+  }
+  return h;
+}
+
+/* --------------------------------------------------------------- 오너먼트 정의 */
+export const ORNAMENT_SHAPES = ['ball', 'star', 'ribbon', 'candy', 'snow', 'bell'];
+export const ORNAMENT_SHAPE_LABEL = {
+  ball: '방울볼', star: '별', ribbon: '리본하트', candy: '지팡이사탕', snow: '눈송이', bell: '종',
+};
+export const ORNAMENT_COLORS = {
+  red: '#d93a34', gold: '#e9b64b', sky: '#7fc8ea', pink: '#f18fba', mint: '#7fd8b6', silver: '#d3dcec',
+};
+export const ORNAMENT_COLOR_LABEL = {
+  red: '레드', gold: '골드', sky: '하늘색', pink: '핑크', mint: '민트', silver: '실버',
+};
+export const ORNAMENT_PATTERNS = ['plain', 'stripe', 'glitter'];
+export const ORNAMENT_PATTERN_LABEL = { plain: '단색', stripe: '줄무늬', glitter: '반짝이' };
+export const ORNAMENT_SHAPE_ORDER = ORNAMENT_SHAPES;
+
+/* --------------------------------------------------------------- 캔버스 텍스처 */
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+function tex(canvas, repeat) {
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  if (repeat) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeat[0], repeat[1]);
+  }
+  return t;
+}
+
+function woodTexture() {
+  const c = makeCanvas(256, 256), g = c.getContext('2d');
+  g.fillStyle = '#7b4d2d'; g.fillRect(0, 0, 256, 256);
+  const R = mulberry32(7);
+  for (let y = 0; y < 256; y += 26) {
+    g.fillStyle = `hsl(${24 + R() * 6}, ${34 + R() * 8}%, ${30 + R() * 8}%)`;
+    g.fillRect(0, y, 256, 24);
+    g.fillStyle = 'rgba(255,225,190,.20)';
+    g.fillRect(0, y + 1, 256, 2);
+    g.fillStyle = 'rgba(40,20,8,.42)';
+    g.fillRect(0, y + 22, 256, 4);
+    g.strokeStyle = 'rgba(70,38,16,.22)'; g.lineWidth = 1;
+    for (let k = 0; k < 5; k++) {
+      const yy = y + 4 + R() * 16;
+      g.beginPath(); g.moveTo(0, yy);
+      g.bezierCurveTo(80, yy + R() * 3 - 1.5, 170, yy + R() * 3 - 1.5, 256, yy);
+      g.stroke();
+    }
+  }
+  return tex(c, [2, 2]);
+}
+
+function plankTexture() {
+  const c = makeCanvas(256, 256), g = c.getContext('2d');
+  g.fillStyle = '#5d3b24'; g.fillRect(0, 0, 256, 256);
+  const R = mulberry32(11);
+  for (let x = 0; x < 256; x += 34) {
+    g.fillStyle = `hsl(${22 + R() * 5}, ${30 + R() * 8}%, ${26 + R() * 7}%)`;
+    g.fillRect(x, 0, 31, 256);
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(x + 30, 0, 4, 256);
+    g.strokeStyle = 'rgba(30,16,8,.25)';
+    for (let k = 0; k < 4; k++) {
+      const xx = x + 4 + R() * 24;
+      g.beginPath(); g.moveTo(xx, 0);
+      g.bezierCurveTo(xx + R() * 3 - 1.5, 80, xx + R() * 3 - 1.5, 170, xx, 256);
+      g.stroke();
+    }
+  }
+  return tex(c, [1, 1]);
+}
+
+function signTexture(title, sub) {
+  const c = makeCanvas(320, 160), g = c.getContext('2d');
+  g.fillStyle = '#8a5a34'; g.fillRect(0, 0, 512, 256);
+  const R = mulberry32(23);
+  for (let y = 0; y < 160; y += 40) {
+    g.fillStyle = `hsl(${26 + R() * 5}, ${36 + R() * 6}%, ${36 + R() * 6}%)`;
+    g.fillRect(0, y, 320, 37);
+    g.fillStyle = 'rgba(40,22,10,.35)'; g.fillRect(0, y + 37, 320, 4);
+    g.strokeStyle = 'rgba(70,40,18,.25)';
+    for (let k = 0; k < 6; k++) {
+      const yy = y + 8 + R() * 44;
+      g.beginPath(); g.moveTo(0, yy);
+      g.bezierCurveTo(140, yy + R() * 4 - 2, 360, yy + R() * 4 - 2, 512, yy);
+      g.stroke();
+    }
+  }
+  g.strokeStyle = 'rgba(48,26,12,.85)'; g.lineWidth = 10; g.strokeRect(4, 4, 312, 152);
+  g.strokeStyle = 'rgba(255,226,186,.22)'; g.lineWidth = 3; g.strokeRect(10, 10, 300, 140);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '400 62px Jua, Gaegu, sans-serif';
+  g.fillStyle = 'rgba(36,18,8,.62)';
+  g.fillText(title, 162, 78);
+  g.fillStyle = '#3a2312';
+  g.fillText(title, 160, 74);
+  g.font = '17px Jua, Gaegu, sans-serif';
+  g.fillStyle = 'rgba(58,35,18,.85)';
+  g.fillText(sub || 'tap  ·  다녀가세요', 160, 124);
+  g.fillStyle = '#2b1a0c';
+  [[18, 18], [302, 18], [18, 142], [302, 142]].forEach(([x, y]) => {
+    g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill();
+  });
+  return tex(c);
+}
+
+function stoneTexture() {
+  const c = makeCanvas(128, 128), g = c.getContext('2d');
+  g.fillStyle = '#6c6a68'; g.fillRect(0, 0, 128, 128);
+  const R = mulberry32(5);
+  for (let i = 0; i < 46; i++) {
+    const x = R() * 128, y = R() * 128, w = 14 + R() * 22, h = 10 + R() * 14;
+    const v = 86 + R() * 44;
+    g.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
+    g.beginPath();
+    g.roundRect(x, y, w, h, 4);
+    g.fill();
+    g.strokeStyle = 'rgba(40,42,48,.35)'; g.stroke();
+  }
+  return tex(c, [2, 2]);
+}
+
+function glowTexture() {
+  const c = makeCanvas(128, 128), g = c.getContext('2d');
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.22, 'rgba(255,255,255,.85)');
+  gr.addColorStop(0.5, 'rgba(255,255,255,.28)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  return tex(c);
+}
+
+function ringTexture() {
+  const c = makeCanvas(160, 160), g = c.getContext('2d');
+  g.strokeStyle = 'rgba(255,255,255,.28)';
+  g.lineWidth = 20;
+  g.beginPath(); g.arc(80, 80, 58, 0, Math.PI * 2); g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,.85)';
+  g.lineWidth = 8;
+  g.beginPath(); g.arc(80, 80, 58, 0, Math.PI * 2); g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,.55)';
+  g.lineWidth = 3;
+  g.beginPath(); g.arc(80, 80, 44, 0, Math.PI * 2); g.stroke();
+  return tex(c);
+}
+
+function sparkTexture() {
+  const c = makeCanvas(64, 64), g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 30);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.3, 'rgba(255,240,205,.85)');
+  gr.addColorStop(1, 'rgba(255,225,170,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  g.strokeStyle = 'rgba(255,252,235,.95)';
+  g.lineWidth = 3;
+  g.beginPath();
+  g.moveTo(32, 3); g.lineTo(32, 61); g.moveTo(3, 32); g.lineTo(61, 32);
+  g.stroke();
+  return tex(c);
+}
+
+function flakeTexture() {
+  const c = makeCanvas(64, 64), g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 30);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.45, 'rgba(255,255,255,.85)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return tex(c);
+}
+
+function smokeTexture() {
+  const c = makeCanvas(128, 128), g = c.getContext('2d');
+  const gr = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+  gr.addColorStop(0, 'rgba(226,235,248,.62)');
+  gr.addColorStop(0.45, 'rgba(214,226,244,.26)');
+  gr.addColorStop(1, 'rgba(210,224,244,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  return tex(c);
+}
+
+function snowTexture() {
+  const c = makeCanvas(256, 256), g = c.getContext('2d');
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, 256, 256);
+  const R = mulberry32(66);
+  for (let i = 0; i < 120; i++) {
+    const x = R() * 256, y = R() * 256, r = 6 + R() * 30;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    const a = 0.025 + R() * 0.045;
+    gr.addColorStop(0, `rgba(140,165,205,${a})`);
+    gr.addColorStop(1, 'rgba(140,165,205,0)');
+    g.fillStyle = gr;
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  }
+  for (let i = 0; i < 260; i++) {
+    g.fillStyle = `rgba(255,255,255,${0.25 + R() * 0.5})`;
+    g.beginPath(); g.arc(R() * 256, R() * 256, 0.5 + R() * 0.9, 0, 7); g.fill();
+  }
+  return tex(c, [11, 11]);
+}
+
+function flameTexture() {
+  const c = makeCanvas(128, 256), g = c.getContext('2d');
+  g.clearRect(0, 0, 128, 256);
+  const gr = g.createLinearGradient(0, 10, 0, 250);
+  gr.addColorStop(0.00, 'rgba(255,120,20,0)');
+  gr.addColorStop(0.30, 'rgba(255,130,25,0.45)');
+  gr.addColorStop(0.62, 'rgba(255,165,55,0.80)');
+  gr.addColorStop(0.86, 'rgba(255,215,120,0.95)');
+  gr.addColorStop(1.00, 'rgba(255,240,190,0.98)');
+  g.fillStyle = gr;
+  g.beginPath();
+  g.moveTo(64, 8);
+  g.bezierCurveTo(104, 96, 116, 196, 64, 248);
+  g.bezierCurveTo(12, 196, 24, 96, 64, 8);
+  g.closePath();
+  g.fill();
+  g.globalCompositeOperation = 'destination-out';
+  const edge = g.createLinearGradient(0, 0, 128, 0);
+  edge.addColorStop(0, 'rgba(0,0,0,1)');
+  edge.addColorStop(0.16, 'rgba(0,0,0,0)');
+  edge.addColorStop(0.84, 'rgba(0,0,0,0)');
+  edge.addColorStop(1, 'rgba(0,0,0,1)');
+  g.fillStyle = edge;
+  g.fillRect(0, 0, 128, 256);
+  return tex(c);
+}
+
+function auroraTexture() {
+  const c = makeCanvas(512, 256), g = c.getContext('2d');
+  g.clearRect(0, 0, 512, 256);
+  const R = mulberry32(31);
+  const bands = [
+    { y: 120, h: 70, col: ['rgba(90,255,190,0)', 'rgba(90,255,190,.55)', 'rgba(90,255,190,0)'] },
+    { y: 95, h: 90, col: ['rgba(120,200,255,0)', 'rgba(120,200,255,.35)', 'rgba(120,200,255,0)'] },
+    { y: 145, h: 60, col: ['rgba(180,140,255,0)', 'rgba(180,140,255,.28)', 'rgba(180,140,255,0)'] },
+  ];
+  for (const b of bands) {
+    const gr = g.createLinearGradient(0, b.y - b.h / 2, 0, b.y + b.h / 2);
+    gr.addColorStop(0, b.col[0]); gr.addColorStop(0.5, b.col[1]); gr.addColorStop(1, b.col[2]);
+    g.fillStyle = gr;
+    g.beginPath();
+    g.moveTo(0, b.y + Math.sin(0) * 12);
+    for (let x = 0; x <= 512; x += 16) {
+      g.lineTo(x, b.y + Math.sin(x * 0.018 + R() * 0.01) * 16);
+    }
+    for (let x = 512; x >= 0; x -= 16) {
+      g.lineTo(x, b.y + b.h + Math.sin(x * 0.014 + 1) * 10);
+    }
+    g.closePath(); g.fill();
+  }
+  g.globalCompositeOperation = 'destination-out';
+  g.fillStyle = 'rgba(0,0,0,.5)';
+  g.fillRect(0, 0, 512, 40);
+  g.fillRect(0, 214, 512, 42);
+  return tex(c);
+}
+
+/* --------------------------------------------------------------- 오너먼트 3D */
+const ornTexCache = new Map();
+function ornamentTexture(hex, pattern) {
+  if (pattern === 'plain') return null;
+  const key = hex + '|' + pattern;
+  if (ornTexCache.has(key)) return ornTexCache.get(key);
+  const c = makeCanvas(128, 128), g = c.getContext('2d');
+  g.fillStyle = hex; g.fillRect(0, 0, 128, 128);
+  if (pattern === 'stripe') {
+    g.save();
+    g.translate(64, 64); g.rotate(-Math.PI / 4); g.translate(-64, -64);
+    g.fillStyle = '#fff7ea';
+    for (let x = -180; x < 320; x += 40) g.fillRect(x, -60, 18, 260);
+    g.restore();
+  } else {
+    const R = mulberry32(41);
+    for (let i = 0; i < 80; i++) {
+      g.fillStyle = `rgba(255,252,240,${(0.45 + R() * 0.55).toFixed(2)})`;
+      g.beginPath(); g.arc(R() * 128, R() * 128, 1.2 + R() * 2.4, 0, 7); g.fill();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  ornTexCache.set(key, t);
+  return t;
+}
+
+function starShape(outer = 0.5, inner = 0.22) {
+  const s = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i / 10) * Math.PI * 2;
+    const r = i % 2 === 0 ? outer : inner;
+    const x = Math.cos(a) * r, y = Math.sin(a) * r;
+    if (i === 0) s.moveTo(x, y); else s.lineTo(x, y);
+  }
+  s.closePath();
+  return s;
+}
+
+function buildOrnamentMesh(shape, hex, pattern) {
+  const map = ornamentTexture(hex, pattern);
+  const mat = new THREE.MeshStandardMaterial({
+    color: map ? 0xffffff : new THREE.Color(hex),
+    map: map || null,
+    roughness: pattern === 'glitter' ? 0.34 : 0.26,
+    metalness: 0.46,
+    emissive: new THREE.Color(hex),
+    emissiveIntensity: 0.34,
+    flatShading: false,
+  });
+  const gold = new THREE.MeshStandardMaterial({
+    color: 0xe8c481, roughness: 0.22, metalness: 0.92,
+    emissive: new THREE.Color(0x6a4a18), emissiveIntensity: 0.35,
+  });
+  const g = new THREE.Group();
+
+  if (shape === 'ball') {
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.5, 18, 14), mat);
+    g.add(ball);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.12, 10), gold);
+    cap.position.y = 0.51; g.add(cap);
+  } else if (shape === 'star') {
+    const geo = new THREE.ExtrudeGeometry(starShape(0.58, 0.25), { depth: 0.14, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.02, bevelSegments: 1 });
+    geo.center();
+    const m = new THREE.Mesh(geo, mat);
+    g.add(m);
+    const cap = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.02, 6, 12), gold);
+    cap.position.y = 0.62; g.add(cap);
+  } else if (shape === 'ribbon') {
+    const s = new THREE.Shape();
+    s.moveTo(0, -0.45);
+    s.bezierCurveTo(-0.66, -0.06, -0.4, 0.46, 0, 0.2);
+    s.bezierCurveTo(0.4, 0.46, 0.66, -0.06, 0, -0.45);
+    const geo = new THREE.ExtrudeGeometry(s, { depth: 0.14, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 1 });
+    geo.center();
+    g.add(new THREE.Mesh(geo, mat));
+    const cap = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.02, 6, 12), gold);
+    cap.position.y = 0.42; g.add(cap);
+  } else if (shape === 'candy') {
+    const pts = [new THREE.Vector3(0, -0.62, 0), new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0, 0.12, 0)];
+    for (let i = 0; i <= 14; i++) {
+      const t = i / 14;
+      pts.push(new THREE.Vector3(0.2 - 0.2 * Math.cos(t * Math.PI), 0.12 + 0.2 * Math.sin(t * Math.PI), 0));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const geo = new THREE.TubeGeometry(curve, 40, 0.085, 8, false);
+    if (map) { map.repeat.set(9, 1); map.needsUpdate = true; }
+    g.add(new THREE.Mesh(geo, mat));
+    const cap = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.02, 6, 12), gold);
+    cap.position.set(0.36, 0.2, 0); cap.rotation.y = Math.PI / 2; g.add(cap);
+  } else if (shape === 'snow') {
+    const m = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(hex),
+      roughness: 0.26, metalness: 0.4,
+      emissive: new THREE.Color(hex), emissiveIntensity: 0.38,
+    });
+    const armGeo = new THREE.BoxGeometry(0.13, 0.62, 0.1);
+    for (let i = 0; i < 3; i++) {
+      const arm = new THREE.Mesh(armGeo, m);
+      arm.rotation.z = (i / 3) * Math.PI;
+      g.add(arm);
+    }
+    const stubGeo = new THREE.BoxGeometry(0.1, 0.2, 0.09);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      for (const sgn of [-1, 1]) {
+        const st = new THREE.Mesh(stubGeo, m);
+        st.position.set(Math.cos(a) * 0.2, Math.sin(a) * 0.2, 0);
+        st.rotation.z = a + sgn * 0.9;
+        g.add(st);
+      }
+    }
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), m);
+    g.add(core);
+    const cap = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.018, 6, 12), gold);
+    cap.position.y = 0.5; g.add(cap);
+  } else {
+    // bell
+    const profile = [
+      [0.05, 0.44], [0.11, 0.42], [0.13, 0.36], [0.17, 0.24],
+      [0.25, 0.04], [0.31, -0.12], [0.35, -0.19], [0.34, -0.22],
+      [0.2, -0.22], [0.17, -0.26], [0.06, -0.26],
+    ].map(([x, y]) => new THREE.Vector2(x, y));
+    const geo = new THREE.LatheGeometry(profile, 18);
+    g.add(new THREE.Mesh(geo, mat));
+    const clap = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), gold);
+    clap.position.y = -0.3; g.add(clap);
+    const cap = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.02, 6, 12), gold);
+    cap.position.y = 0.45; g.add(cap);
+  }
+  return g;
+}
+
+/**
+ * 오너먼트 3D 그룹. 매달린 줄까지 포함한다.
+ * data = { id, shape, color, pattern, nickname, message, created_at }
+ */
+const ORN_SCALE = 1.42;      // 트리에 달렸을 때의 기본 크기
+export const ORNAMENT_SCALE = ORN_SCALE;
+
+/* 오너먼트 위에 작게 띄우는 이름표 — 같은 이름은 텍스처를 한 번만 만든다 */
+const _ornLabelCache = new Map();
+function ornamentLabelTexture(text) {
+  const name = String(text || '').trim().slice(0, 12);
+  if (_ornLabelCache.has(name)) return _ornLabelCache.get(name);
+  const c = makeCanvas(280, 84);
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 280, 84);
+  const label = name || '루돌프';
+  g.font = '600 34px "Jua", "Apple SD Gothic Neo", system-ui, sans-serif';
+  const tw = Math.ceil(g.measureText(label).width);
+  const w = Math.min(262, tw + 34);
+  const h = 54;
+  const x = (280 - w) / 2;
+  const y = (84 - h) / 2;
+  g.fillStyle = 'rgba(8,14,26,.72)';
+  g.beginPath();
+  g.roundRect(x, y, w, h, h / 2);
+  g.fill();
+  g.strokeStyle = 'rgba(255,222,158,.62)';
+  g.lineWidth = 2.4;
+  g.stroke();
+  g.fillStyle = '#fff4d8';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(label, 140, y + h / 2 + 1, w - 16);
+  const t = tex(c);
+  _ornLabelCache.set(name, t);
+  return t;
+}
+
+/* 투명 히트박스용 공유 머티리얼 (렌더되지 않고 레이캐스트에만 걸린다) */
+const _ornHitMat = new THREE.MeshBasicMaterial({ visible: false });
+
+function ornamentLabelSprite(nick) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: ornamentLabelTexture(nick),
+    transparent: true, depthWrite: false, opacity: 0.96,
+  }));
+  sp.scale.set(1.16, 0.348, 1);
+  sp.position.y = 0.62;
+  sp.renderOrder = 6;
+  sp.userData.ornLabel = true;
+  return sp;
+}
+
+export function createOrnament(data, glowTex) {
+  const group = new THREE.Group();
+  const colorHex = ORNAMENT_COLORS[data.color] || data.color || '#d93a34';
+  const shape = ORNAMENT_SHAPES.includes(data.shape) ? data.shape : 'ball';
+  const pattern = ORNAMENT_PATTERNS.includes(data.pattern) ? data.pattern : 'plain';
+
+  const holder = buildOrnamentMesh(shape, colorHex, pattern);
+  holder.position.y = -0.02;
+  holder.castShadow = false;
+  holder.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+  group.add(holder);
+
+  // 매다는 줄
+  const string = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.012, 0.012, 0.3, 5),
+    new THREE.MeshStandardMaterial({ color: 0xd8c08a, roughness: 0.7 })
+  );
+  string.position.y = 0.62;
+  group.add(string);
+
+  // 반짝임
+  if (glowTex) {
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, color: new THREE.Color(colorHex),
+      transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    glow.scale.set(2.0, 2.0, 1);
+    group.add(glow);
+    group.userData.glow = glow;
+  }
+
+  group.userData.ornament = {
+    id: data.id,
+    shape, pattern,
+    color: data.color,
+    colorHex,
+    nickname: data.nickname || '',
+    message: data.message || '',
+    created_at: data.created_at || new Date().toISOString(),
+    slot: typeof data.slot_index === 'number' ? data.slot_index : 0,
+  };
+
+  /* 쓴 사람 이름을 오너먼트 바로 위에 아담하게 */
+  const nameTag = ornamentLabelSprite(data.nickname);
+  group.add(nameTag);
+  group.userData.nameTag = nameTag;
+
+  /* 손가락으로도 잘 눌리도록 넉넉한 투명 히트박스 */
+  const hit = new THREE.Mesh(new THREE.SphereGeometry(0.62, 8, 6), _ornHitMat);
+  hit.position.y = 0.0;
+  hit.visible = false;
+  hit.userData.ornament = group.userData.ornament;
+  group.add(hit);
+  group.userData.hit = hit;
+  group.userData.phase = Math.random() * Math.PI * 2;
+  group.scale.setScalar(ORN_SCALE);
+  return group;
+}
+
+/**
+ * 꾸미기 모달의 3D 미리보기용 오너먼트 (줄·매다는 고리 포함, 조명 아래서 회전)
+ * shape: ORNAMENT_SHAPES · colorKey: ORNAMENT_COLORS 키 · pattern: ORNAMENT_PATTERNS
+ */
+export function createOrnamentPreview(shape, colorKey, pattern) {
+  const hex = ORNAMENT_COLORS[colorKey] || colorKey || '#d93a34';
+  const sh = ORNAMENT_SHAPES.includes(shape) ? shape : 'ball';
+  const pt = ORNAMENT_PATTERNS.includes(pattern) ? pattern : 'plain';
+  const group = new THREE.Group();
+  const holder = buildOrnamentMesh(sh, hex, pt);
+  group.add(holder);
+  // 매다는 줄 + 반짝임
+  const string = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.012, 0.012, 0.34, 5),
+    new THREE.MeshStandardMaterial({ color: 0xd8c08a, roughness: 0.6, metalness: 0.5 })
+  );
+  string.position.y = 0.72;
+  group.add(string);
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.055, 0.014, 6, 14),
+    new THREE.MeshStandardMaterial({ color: 0xf0d597, roughness: 0.2, metalness: 0.95 })
+  );
+  ring.position.y = 0.9;
+  group.add(ring);
+  group.userData.preview = { shape: sh, color: colorKey, pattern: pt };
+  return group;
+}
+
+/* ------------------------------------------------------------------ 눈사람
+   루돌프·고양이·강아지·쥐양이를 눈으로 그대로 빚은 2등신 눈사람.
+   characters.js 의 캐릭터 비율(큰 머리 + 아담한 몸통)과 얼굴(까만 조약돌 눈 +
+   좁은 미간 + 작은 코·미소 + 분홍 볼터치)을 눈 질감으로 옮겼다. */
+export const SNOWMAN_HEAD_Y = 1.20;
+
+const _smRes = (() => {
+  let cache = null;
+  return () => {
+    if (cache) return cache;
+    const snow = new THREE.MeshStandardMaterial({
+      color: 0xf0f6ff, roughness: 0.6, metalness: 0.03,
+      emissive: new THREE.Color(0x33587e), emissiveIntensity: 0.17,
+    });
+    const snowCool = new THREE.MeshStandardMaterial({
+      color: 0xe7f1ff, roughness: 0.66, metalness: 0.02,
+      emissive: new THREE.Color(0x33587e), emissiveIntensity: 0.17,
+    });
+    const snowBright = new THREE.MeshStandardMaterial({
+      color: 0xffffff, roughness: 0.52, metalness: 0.02,
+      emissive: new THREE.Color(0x4a6d92), emissiveIntensity: 0.22,
+    });
+    const pebble = new THREE.MeshStandardMaterial({ color: 0x1b1512, roughness: 0.18, metalness: 0.08 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2b201a, roughness: 0.42, metalness: 0.02 });
+    const glint = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const pink = new THREE.MeshStandardMaterial({ color: 0xf6b6c4, roughness: 0.9, metalness: 0 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6b4527, roughness: 0.9, metalness: 0 });
+    const antlerMat = new THREE.MeshStandardMaterial({ color: 0x8d6647, roughness: 0.86, metalness: 0 });
+
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g2 = c.getContext('2d');
+    const gr = g2.createRadialGradient(32, 32, 1, 32, 32, 31);
+    gr.addColorStop(0, 'rgba(247,152,172,.72)');
+    gr.addColorStop(0.55, 'rgba(247,152,172,.34)');
+    gr.addColorStop(1, 'rgba(247,152,172,0)');
+    g2.fillStyle = gr;
+    g2.fillRect(0, 0, 64, 64);
+    const blushTex = new THREE.CanvasTexture(c);
+    blushTex.colorSpace = THREE.SRGBColorSpace;
+    const blush = new THREE.MeshBasicMaterial({
+      map: blushTex, transparent: true, depthWrite: false, opacity: 0.92,
+    });
+    const sparkle = new THREE.MeshBasicMaterial({
+      map: blushTex, color: 0xffffff, transparent: true, depthWrite: false,
+      opacity: 0.55, blending: THREE.AdditiveBlending,
+    });
+
+    const beak = new THREE.MeshStandardMaterial({ color: 0xf0a04c, roughness: 0.55, metalness: 0, emissive: new THREE.Color(0x6b3a12), emissiveIntensity: 0.16 });
+    cache = { snow, snowCool, snowBright, pebble, dark, glint, pink, wood, antlerMat, blush, sparkle, beak };
+    return cache;
+  };
+})();
+
+export function buildSnowman(opt = {}) {
+  const sp = ['deer', 'cat', 'dog', 'mouse'].includes(opt.species) ? opt.species : 'deer';
+  const s = opt.scale || 1;
+  const scarfHex = opt.scarf != null ? opt.scarf : 0xc2463c;
+  const M = _smRes();
+
+  const out = new THREE.Group();
+  const g = new THREE.Group();          // 눈사람 몸 전체 (배율은 여기에)
+  g.scale.setScalar(s);
+  out.add(g);
+
+  const HEAD_R = 0.58;
+  const HEAD_Y = SNOWMAN_HEAD_Y;
+  const BODY_R = 0.45;
+  const BODY_Y = 0.48;
+
+  const put = (geo, mat, x, y, z, parent = g) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = false;
+    parent.add(m);
+    return m;
+  };
+  const ball = (r, mat, x, y, z, sx2 = 1, sy2 = 1, sz2 = 1, seg = 20, parent = g) => {
+    const m = put(new THREE.SphereGeometry(r, seg, Math.max(10, seg - 4)), mat, x, y, z, parent);
+    m.scale.set(sx2, sy2, sz2);
+    return m;
+  };
+
+  // ---- 발밑 눈더미 ----
+  const drift = put(
+    new THREE.SphereGeometry(0.86, 18, 10),
+    new THREE.MeshStandardMaterial({ color: 0xe4effc, roughness: 0.92, metalness: 0 }),
+    0, -0.035, 0
+  );
+  drift.scale.set(1, 0.1, 1);
+
+  // ---- 2등신: 아담하고 통통한 몸통 + 커다란 눈 머리 ----
+  const body = ball(BODY_R, M.snow, 0, BODY_Y, 0, 1.02, 0.99, 0.96, 26);
+  const head = ball(HEAD_R, M.snow, 0, HEAD_Y, 0, 1.02, 0.98, 1.0, 30);
+  body.name = 'snowBody';
+  head.name = 'snowHead';
+
+  // ---- 얼굴: 초롱초롱한 조약돌 눈 + 흰 빛 반사 ----
+  const EYE_X = 0.16;
+  const EYE_Y = HEAD_Y + 0.03;
+  const EYE_R = 0.077;          // 조금 작고 앙증맞게
+  for (const sx of [-1, 1]) {
+    const eye = ball(EYE_R, M.pebble, sx * EYE_X, EYE_Y, 0.535, 1.0, 1.14, 0.72, 20);
+    eye.rotation.z = sx * -0.06;
+    const g1 = ball(0.0225, M.glint, sx * EYE_X - 0.0225, EYE_Y + 0.047, 0.588, 1, 1, 1, 10);
+    g1.castShadow = false;
+    const g2 = ball(0.0112, M.glint, sx * EYE_X + 0.024, EYE_Y - 0.022, 0.590, 1, 1, 1, 8);
+    g2.castShadow = false;
+  }
+
+  // ---- 작은 까만 코 + 소곤한 미소 ----
+  const nose = ball(0.041, M.dark, 0, HEAD_Y - 0.052, 0.576, 1.2, 0.82, 0.68, 14);
+  nose.rotation.x = 0.1;
+  const smile = put(
+    new THREE.TorusGeometry(0.05, 0.0095, 6, 18, Math.PI - 0.5),
+    M.dark, 0, HEAD_Y - 0.083, 0.552
+  );
+  smile.rotation.set(-0.16, 0, Math.PI + 0.25);
+
+  // ---- 연한 분홍 볼터치 (살짝 얹은 눈 위 물감) ----
+  for (const sx of [-1, 1]) {
+    const bx = sx * 0.285;
+    const by = HEAD_Y - 0.088;
+    const bz = Math.sqrt(Math.max(0.0001, HEAD_R * HEAD_R - bx * bx - (by - HEAD_Y) ** 2));
+    const blush = put(new THREE.CircleGeometry(0.105, 20), M.blush, bx, by, bz + 0.006);
+    blush.lookAt(new THREE.Vector3(bx * 2, HEAD_Y + (by - HEAD_Y) * 2, bz * 2));
+    blush.castShadow = false;
+    blush.renderOrder = 2;
+  }
+
+  // ---- 종별 눈 귀 / 뿔 ----
+  if (sp === 'deer') {
+    // 눈으로 빚은 사슴 귀 + 작은 나뭇가지 뿔 + 이마의 흰 점
+    for (const sx of [-1, 1]) {
+      const earG = new THREE.Group();
+      earG.position.set(sx * 0.455, HEAD_Y + 0.33, 0.04);
+      earG.rotation.set(-0.22, 0, sx * 0.82);
+      g.add(earG);
+      ball(0.26, M.snow, 0, 0, 0, 0.56, 1.42, 0.36, 18, earG);
+      ball(0.175, M.pink, 0, 0.008, 0.085, 0.44, 1.24, 0.14, 14, earG);
+
+      const antler = put(new THREE.CapsuleGeometry(0.021, 0.20, 4, 8), M.antlerMat, sx * 0.175, HEAD_Y + 0.545, 0.04);
+      antler.rotation.z = sx * 0.36;
+      const fork = put(new THREE.CapsuleGeometry(0.0145, 0.075, 4, 7), M.antlerMat, sx * 0.252, HEAD_Y + 0.605, 0.04);
+      fork.rotation.z = sx * 1.02;
+    }
+    for (const [dx, dy, r] of [[0, 0.185, 0.028], [-0.088, 0.143, 0.021], [0.088, 0.143, 0.021]]) {
+      const px = dx, py = HEAD_Y + dy;
+      const pz = Math.sqrt(Math.max(0.0001, HEAD_R * HEAD_R - px * px - dy * dy));
+      const dot = put(new THREE.CircleGeometry(r, 14), M.sparkle, px, py, pz + 0.005);
+      dot.lookAt(new THREE.Vector3(px * 2, HEAD_Y + (py - HEAD_Y) * 2, pz * 2));
+      dot.renderOrder = 2;
+    }
+  } else if (sp === 'cat') {
+    // 눈으로 빚은 뾰족 고양이 귀
+    const earShape = new THREE.Shape();
+    earShape.moveTo(-0.2, 0);
+    earShape.quadraticCurveTo(-0.16, 0.26, 0.0, 0.38);
+    earShape.quadraticCurveTo(0.16, 0.26, 0.2, 0);
+    earShape.closePath();
+    const earGeo = new THREE.ExtrudeGeometry(earShape, {
+      depth: 0.11, bevelEnabled: true, bevelSize: 0.025, bevelThickness: 0.025, bevelSegments: 1,
+    });
+    const innerShape = new THREE.Shape();
+    innerShape.moveTo(-0.105, 0.035);
+    innerShape.quadraticCurveTo(-0.075, 0.17, 0.0, 0.25);
+    innerShape.quadraticCurveTo(0.075, 0.17, 0.105, 0.035);
+    innerShape.closePath();
+    const innerGeo = new THREE.ShapeGeometry(innerShape);
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Group();
+      ear.position.set(sx * 0.315, HEAD_Y + 0.40, -0.05);
+      ear.rotation.z = sx * 0.26;
+      ear.rotation.y = sx * 0.14;
+      g.add(ear);
+      const m = new THREE.Mesh(earGeo, M.snow);
+      ear.add(m);
+      const inn = new THREE.Mesh(innerGeo, M.pink);
+      inn.position.z = 0.148;
+      ear.add(inn);
+    }
+  } else if (sp === 'dog') {
+    // 물방울 모양으로 축 처진 통통한 눈 귀
+    const earPts = [
+      [0.0, 0.055], [0.048, 0.048], [0.082, 0.012], [0.106, -0.06], [0.130, -0.15],
+      [0.148, -0.24], [0.157, -0.32], [0.150, -0.40], [0.126, -0.45], [0.082, -0.49], [0.0, -0.515],
+    ].map(([r, y]) => new THREE.Vector2(r, y));
+    const earGeo = new THREE.LatheGeometry(earPts, 20);
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Group();
+      ear.position.set(sx * 0.375, HEAD_Y + 0.305, 0.18);
+      ear.rotation.z = sx * 0.40;
+      ear.rotation.x = -0.06;
+      g.add(ear);
+      const flap = new THREE.Mesh(earGeo, M.snowCool);
+      flap.scale.set(1.08, 1.22, 0.52);
+      ear.add(flap);
+    }
+  } else {
+    // 동글동글 크고 둥근 눈 귀
+    for (const sx of [-1, 1]) {
+      const ear = ball(0.295, M.snow, sx * 0.455, HEAD_Y + 0.385, -0.055, 1, 1, 0.32, 20);
+      ear.rotation.y = sx * -0.12;
+    }
+  }
+
+  // ---- 양옆 통통한 눈 팔 ----
+  for (const sx of [-1, 1]) {
+    const arm = ball(0.145, M.snow, sx * 0.43, BODY_Y + 0.12, 0.02, 0.8, 1.42, 0.74, 16);
+    arm.rotation.z = sx * 0.52;
+    ball(0.118, M.snow, sx * 0.555, BODY_Y - 0.075, 0.035, 1, 1, 0.94, 14);
+  }
+
+  // ---- 목도리 (내 목도리 색 그대로) ----
+  const scarfMat = new THREE.MeshStandardMaterial({ color: scarfHex, roughness: 0.9, metalness: 0 });
+  const scarf = put(new THREE.TorusGeometry(0.44, 0.125, 10, 26), scarfMat, 0, 0.845, 0);
+  scarf.rotation.x = Math.PI / 2 - 0.03;
+  scarf.scale.set(1, 1, 1.06);
+  const knot = ball(0.115, scarfMat, 0.235, 0.80, 0.315, 1.05, 0.95, 0.9, 14);
+  const tail = put(new THREE.BoxGeometry(0.165, 0.42, 0.085), scarfMat, 0.265, 0.615, 0.335);
+  tail.rotation.z = 0.16;
+  tail.rotation.x = -0.1;
+
+  out.userData.snowman = { species: sp, headY: HEAD_Y, scale: s };
+  void knot;
+  return out;
+}
+
+/* ------------------------------------------------------------------ 눈오리 (snow duck)
+   눈송이를 모으지 않고 빈 눈밭을 톡 누르면 뿅 하고 앉는 작은 눈오리.
+   동글 몸통 + 동글 머리 + 앙증맞은 주황 부리 · 꼬리 · 콕콕 까만 눈. */
+export const SNOWDUCK_MAX = 24;
+
+export function buildSnowDuck(opt = {}) {
+  const s = opt.scale || 1;
+  const M = _smRes();
+  const out = new THREE.Group();
+  const g = new THREE.Group();
+  g.scale.setScalar(s);
+  out.add(g);
+
+  const put = (geo, mat, x, y, z, parent = g) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = false;
+    parent.add(m);
+    return m;
+  };
+  const ball = (r, mat, x, y, z, sx2 = 1, sy2 = 1, sz2 = 1, seg = 18) => {
+    const m = put(new THREE.SphereGeometry(r, seg, Math.max(10, seg - 4)), mat, x, y, z);
+    m.scale.set(sx2, sy2, sz2);
+    return m;
+  };
+
+  // 발밑 눈더미 (아주 납작하게)
+  const drift = put(new THREE.SphereGeometry(0.27, 14, 8), M.snowCool, 0, -0.005, -0.02);
+  drift.scale.set(1, 0.11, 1.08);
+
+  // 동글 몸통 — 뒤로 길게, 엉덩이가 살짝 솟은 오리 몸
+  const body = ball(0.235, M.snow, 0, 0.195, -0.03, 1.0, 0.84, 1.3, 22);
+  body.rotation.x = -0.06;
+  // 동글 머리
+  ball(0.158, M.snow, 0, 0.415, 0.145, 1.0, 0.98, 1.0, 20);
+
+  // 꼬리 — 뒤로 총총 솟은 오리 꼬리 (끝은 동글)
+  const tail = put(new THREE.ConeGeometry(0.098, 0.19, 12), M.snow, 0, 0.305, -0.315);
+  tail.rotation.x = -1.0;
+  tail.scale.set(1, 1, 0.74);
+  ball(0.026, M.snow, 0, 0.355, -0.393, 1, 1, 1, 10);
+
+  // 날개 — 몸에 살짝 얹힌 동그란 눈 뭉치
+  for (const sx of [-1, 1]) {
+    const wing = ball(0.10, M.snowCool, sx * 0.17, 0.19, -0.02, 0.46, 0.74, 0.92, 14);
+    wing.rotation.z = sx * 0.2;
+  }
+
+  // 부리 — 앙증맞은 주황
+  const beak = put(new THREE.SphereGeometry(0.066, 14, 10), M.beak, 0, 0.398, 0.268);
+  beak.scale.set(1.02, 0.58, 1.3);
+  beak.rotation.x = 0.1;
+
+  // 콕콕 까만 눈
+  for (const sx of [-1, 1]) {
+    ball(0.028, M.pebble, sx * 0.075, 0.458, 0.262, 1, 1.05, 0.85, 10);
+    ball(0.010, M.glint, sx * 0.075 + 0.008, 0.470, 0.283, 1, 1, 1, 6);
+  }
+
+  out.userData.snowduck = true;
+  return out;
+}
+
+/* --------------------------------------------------------------- 월드 */
+export function buildWorld(scene, renderer) {
+  const world = {
+    interactives: {},
+    snowmen: [],
+    ducks: [],
+    fireLight: null,
+    cabinLight: null,
+    update: () => {},
+    setMusicPlaying: () => {},
+  };
+
+  const woodTex = woodTexture();
+  const plankTex = plankTexture();
+  const signTex = signTexture('메모 목록', 'tap · 오너먼트 메모');
+  const stoneTex = stoneTexture();
+  const glowTex = glowTexture();
+  const flakeTex = flakeTexture();
+  const smokeTex = smokeTexture();
+  const snowTex = snowTexture();
+  const auroraTex = auroraTexture();
+  const flameTex = flameTexture();
+
+  const matFir = new THREE.MeshStandardMaterial({ color: 0x24503f, roughness: 0.92, flatShading: true });
+  const matFirDark = new THREE.MeshStandardMaterial({ color: 0x153229, roughness: 0.95, flatShading: true });
+  const matSnow = new THREE.MeshStandardMaterial({ color: 0xf1f7ff, roughness: 0.88, flatShading: true });
+  const matSnowFlat = new THREE.MeshStandardMaterial({ color: 0xeaf2ff, roughness: 0.95 });
+  const matWood = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xfff1e0, roughness: 0.85 });
+  const matWoodDark = new THREE.MeshStandardMaterial({ map: plankTex, color: 0xe8d0b8, roughness: 0.86 });
+  const matLog = new THREE.MeshStandardMaterial({ color: 0x6d4728, roughness: 0.88 });
+  const matStoneTex = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0xb5b2ae, roughness: 0.95 });
+
+  /* ---------------------------------------------------- 하늘 */
+  const skyCanvas = makeCanvas(4, 256);
+  {
+    const g = skyCanvas.getContext('2d');
+    const gr = g.createLinearGradient(0, 0, 0, 256);
+    gr.addColorStop(0.0, '#040a16');
+    gr.addColorStop(0.34, '#0c1730');
+    gr.addColorStop(0.52, '#1b2b49');
+    gr.addColorStop(0.62, '#35506f');
+    gr.addColorStop(0.72, '#4d6484');
+    gr.addColorStop(1.0, '#28364f');
+    g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
+  }
+  const skyTex = tex(skyCanvas);
+  skyTex.wrapS = THREE.ClampToEdgeWrapping;
+  scene.add(new THREE.Mesh(
+    new THREE.SphereGeometry(400, 24, 16),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false, fog: false })
+  ));
+
+  // 별
+  {
+    const N = 300, pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
+    const R = mulberry32(99);
+    for (let i = 0; i < N; i++) {
+      const th = R() * Math.PI * 2;
+      const ph = Math.acos(0.02 + R() * 0.98);
+      const r = 240;
+      pos[i * 3] = Math.sin(ph) * Math.cos(th) * r;
+      pos[i * 3 + 1] = Math.cos(ph) * r;
+      pos[i * 3 + 2] = Math.sin(ph) * Math.sin(th) * r;
+      const b = 0.55 + R() * 0.45;
+      col[i * 3] = b; col[i * 3 + 1] = b * 0.98; col[i * 3 + 2] = b;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const m = new THREE.PointsMaterial({
+      size: 1.7, sizeAttenuation: false, vertexColors: true,
+      transparent: true, opacity: 0.9, depthWrite: false, fog: false,
+      map: flakeTex, blending: THREE.AdditiveBlending,
+    });
+    scene.add(new THREE.Points(g, m));
+  }
+
+  // 달
+  {
+    const dir = new THREE.Vector3(0.46, 0.6, -0.66).normalize();
+    const p = dir.clone().multiplyScalar(230);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, color: 0xfff3cf, transparent: true, opacity: 0.55,
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    }));
+    halo.scale.set(78, 78, 1); halo.position.copy(p);
+    scene.add(halo);
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(7.5, 32),
+      new THREE.MeshBasicMaterial({ color: 0xfdf6e0, fog: false })
+    );
+    disc.position.copy(p); disc.lookAt(0, 0, 0);
+    scene.add(disc);
+  }
+
+  // 오로라
+  {
+    const m = new THREE.MeshBasicMaterial({
+      map: auroraTex, transparent: true, opacity: 0.32, depthWrite: false,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+    });
+    const a = new THREE.Mesh(new THREE.PlaneGeometry(200, 48), m);
+    a.position.set(-14, 50, -142);
+    a.rotation.z = -0.04;
+    scene.add(a);
+    world.aurora = a;
+  }
+
+  // 먼 산
+  {
+    const R = mulberry32(404);
+    const N = 12;
+    const geoCone = new THREE.ConeGeometry(1, 1, 7);
+    const geoCap = new THREE.ConeGeometry(1, 1, 7);
+    const mMount = new THREE.MeshStandardMaterial({ color: 0x18263f, roughness: 1, flatShading: true });
+    const mMountSnow = new THREE.MeshStandardMaterial({ color: 0xcddcf2, roughness: 1, flatShading: true });
+    const mts = new THREE.InstancedMesh(geoCone, mMount, N);
+    const caps = new THREE.InstancedMesh(geoCap, mMountSnow, N);
+    const d = new THREE.Object3D();
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2 + R() * 0.24;
+      const r = 96 + R() * 34;
+      const h = 16 + R() * 22;
+      const w = 20 + R() * 18;
+      d.position.set(Math.cos(a) * r, h / 2 - 8, Math.sin(a) * r);
+      d.scale.set(w, h, w);
+      d.rotation.set(0, R() * 3, 0);
+      d.updateMatrix(); mts.setMatrixAt(i, d.matrix);
+      d.position.y = h - 8 - h * 0.14;
+      d.scale.set(w * 0.42, h * 0.3, w * 0.42);
+      d.updateMatrix(); caps.setMatrixAt(i, d.matrix);
+    }
+    mts.frustumCulled = false; caps.frustumCulled = false;
+    scene.add(mts, caps);
+  }
+
+  // 먼 숲 테두리
+  {
+    const R = mulberry32(77);
+    const N = 22;
+    const geo = new THREE.ConeGeometry(1, 1, 6);
+    const im = new THREE.InstancedMesh(geo, matFirDark, N);
+    const imSnow = new THREE.InstancedMesh(geo, matSnow, N);
+    const d = new THREE.Object3D();
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2 + R() * 0.1;
+      const r = 58 + R() * 16;
+      const h = 9 + R() * 9;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r - 4;
+      const y = groundHeight(x, z);
+      d.position.set(x, y + h / 2 - 0.4, z);
+      d.scale.set(h * 0.34, h, h * 0.34);
+      d.updateMatrix(); im.setMatrixAt(i, d.matrix);
+      d.position.y = y + h * 0.78;
+      d.scale.set(h * 0.20, h * 0.36, h * 0.20);
+      d.updateMatrix(); imSnow.setMatrixAt(i, d.matrix);
+    }
+    im.frustumCulled = false; imSnow.frustumCulled = false;
+    scene.add(im, imSnow);
+  }
+
+  /* ---------------------------------------------------- 눈밭 */
+  {
+    const g = new THREE.PlaneGeometry(170, 170, 62, 62);
+    g.rotateX(-Math.PI / 2);
+    const pos = g.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const R = mulberry32(13);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      const y = groundHeight(x, z);
+      pos.setY(i, y);
+      const v = 0.93 + R() * 0.05 + clamp(y, 0, 7) * 0.004;
+      colors[i * 3] = v * 0.965;
+      colors[i * 3 + 1] = v * 0.985;
+      colors[i * 3 + 2] = v;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    g.computeVertexNormals();
+    const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+      color: 0xdbe8fb, map: snowTex, vertexColors: true, roughness: 0.93, metalness: 0,
+    }));
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+    world.snowField = mesh;
+
+    const far = new THREE.Mesh(
+      new THREE.CircleGeometry(270, 48),
+      new THREE.MeshStandardMaterial({ color: 0xc9d9f0, roughness: 1 })
+    );
+    far.rotation.x = -Math.PI / 2;
+    far.position.y = -1.4;
+    scene.add(far);
+  }
+
+  // 눈 반짝이
+  {
+    const N = 220, pos = new Float32Array(N * 3);
+    const R = mulberry32(55);
+    for (let i = 0; i < N; i++) {
+      const a = R() * Math.PI * 2, r = Math.sqrt(R()) * 44;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r - 4;
+      pos[i * 3] = x; pos[i * 3 + 1] = groundHeight(x, z) + 0.06; pos[i * 3 + 2] = z;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const m = new THREE.PointsMaterial({
+      size: 0.075, map: flakeTex, transparent: true, opacity: 0.75,
+      depthWrite: false, blending: THREE.AdditiveBlending, color: 0xdbeaff,
+    });
+    scene.add(new THREE.Points(g, m));
+  }
+
+  /* ---------------------------------------------------- 빛 */
+  const hemi = new THREE.HemisphereLight(0x8fb0e0, 0xd6e6f6, 0.72);
+  scene.add(hemi);
+  const moonLight = new THREE.DirectionalLight(0xd2e4ff, 1.18);
+  moonLight.position.set(26, 40, 20);
+  moonLight.castShadow = true;
+  moonLight.shadow.mapSize.set(1024, 1024);
+  moonLight.shadow.camera.left = -36;
+  moonLight.shadow.camera.right = 36;
+  moonLight.shadow.camera.top = 36;
+  moonLight.shadow.camera.bottom = -36;
+  moonLight.shadow.camera.near = 1;
+  moonLight.shadow.camera.far = 130;
+  moonLight.shadow.bias = -0.0006;
+  moonLight.shadow.normalBias = 0.03;
+  scene.add(moonLight);
+  scene.add(moonLight.target);
+  moonLight.target.position.set(0, 0, -4);
+
+  /* ---------------------------------------------------- 큰 크리스마스 트리 */
+  const TIERS = [
+    { base: 0.30, h: 4.2, r: 5.05 },
+    { base: 2.60, h: 3.9, r: 4.60 },
+    { base: 4.70, h: 3.6, r: 4.05 },
+    { base: 6.60, h: 3.3, r: 3.50 },
+    { base: 8.30, h: 3.0, r: 2.95 },
+    { base: 9.90, h: 2.7, r: 2.40 },
+    { base: 11.30, h: 2.4, r: 1.85 },
+    { base: 12.50, h: 2.1, r: 1.30 },
+    { base: 13.50, h: 1.9, r: 0.75 },
+  ];
+  /* 밑동 넓은 가지 — 아래쪽 외곽 반지름 계산에도 포함한다 */
+  const SKIRT = { base: 0.05, h: 1.5, r: 5.6 };
+  function treeRadiusAtHeight(y) {
+    let r = 0;
+    const scan = (t) => {
+      if (y >= t.base && y <= t.base + t.h) {
+        r = Math.max(r, t.r * (1 - (y - t.base) / t.h));
+      }
+    };
+    TIERS.forEach(scan);
+    scan(SKIRT);
+    return Math.max(0.5, r);
+  }
+
+  const treeGroup = new THREE.Group();
+  const treeY = groundHeight(0, -4);
+  treeGroup.position.set(0, treeY, -4);
+  scene.add(treeGroup);
+
+  {
+    // 줄기
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.72, 3.2, 10),
+      new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.95 })
+    );
+    trunk.position.y = 1.5; trunk.castShadow = true; trunk.receiveShadow = true;
+    treeGroup.add(trunk);
+
+    // 가지 층
+    const snowCapSpots = [];
+    const greenMat = new THREE.MeshStandardMaterial({ color: 0x2c6448, roughness: 0.88, flatShading: true });
+    const greenMatHi = new THREE.MeshStandardMaterial({ color: 0x377a56, roughness: 0.86, flatShading: true });
+    TIERS.forEach((t, i) => {
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(t.r, t.h, i < 2 ? 18 : 14),
+        i % 2 === 0 ? greenMat : greenMatHi
+      );
+      cone.position.y = t.base + t.h / 2;
+      cone.rotation.y = i * 0.4;
+      cone.castShadow = true; cone.receiveShadow = true;
+      treeGroup.add(cone);
+
+      // 가지 위 눈 봉우리 자리 모으기 (아래에서 인스턴스로 한 번에)
+      const capCount = 4;
+      for (let k = 0; k < capCount; k++) {
+        const a = (k / capCount) * Math.PI * 2 + i * 0.5;
+        const rr = t.r * (0.55 + (k % 3) * 0.14);
+        snowCapSpots.push({ x: Math.cos(a) * rr, y: t.base + t.h * (0.1 + (k % 3) * 0.08), z: Math.sin(a) * rr, s: 0.28 + t.r * 0.045 });
+      }
+    });
+
+    // 가지 위 눈 봉우리 (인스턴스 하나로)
+    if (snowCapSpots.length) {
+      const capGeo = new THREE.SphereGeometry(1, 8, 6);
+      const caps = new THREE.InstancedMesh(capGeo, matSnow, snowCapSpots.length);
+      const d = new THREE.Object3D();
+      snowCapSpots.forEach((c, i) => {
+        d.position.set(c.x, c.y, c.z);
+        d.scale.set(c.s * 1.5, c.s * 0.42, c.s * 1.2);
+        d.rotation.set(0, i * 0.7, 0);
+        d.updateMatrix();
+        caps.setMatrixAt(i, d.matrix);
+      });
+      caps.frustumCulled = false;
+      treeGroup.add(caps);
+    }
+
+    // 트리 아래 눈더미
+    const drift = new THREE.Mesh(new THREE.SphereGeometry(5.4, 22, 12), matSnowFlat);
+    drift.scale.set(1, 0.16, 1);
+    drift.position.y = 0.02;
+    drift.receiveShadow = true;
+    treeGroup.add(drift);
+
+    // 밑동 넓은 가지 (광장 느낌)
+    const baseSkirt = new THREE.Mesh(new THREE.ConeGeometry(5.6, 1.5, 20), greenMat);
+    baseSkirt.position.y = 0.8;
+    baseSkirt.castShadow = true;
+    treeGroup.add(baseSkirt);
+  }
+
+  // 별 장식 (꼭대기)
+  {
+    const starMat = new THREE.MeshStandardMaterial({
+      color: 0xffe6a0, emissive: 0xffc247, emissiveIntensity: 1.5,
+      roughness: 0.35, metalness: 0.45,
+    });
+    const geo = new THREE.ExtrudeGeometry(starShape(0.78, 0.32), {
+      depth: 0.18, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.04, bevelSegments: 2,
+    });
+    geo.center();
+    const star = new THREE.Mesh(geo, starMat);
+    star.position.y = 15.55;
+    treeGroup.add(star);
+
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, color: 0xffd479, transparent: true, opacity: 0.75,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    halo.scale.set(6.2, 6.2, 1);
+    halo.position.y = 15.55;
+    treeGroup.add(halo);
+
+    const sl = new THREE.PointLight(0xffd18a, 24, 24, 2);
+    sl.position.y = 15.3;
+    treeGroup.add(sl);
+
+    world.treeStar = { star, halo, light: sl };
+  }
+
+  // 전구 줄 (나선형)
+  {
+    const palette = [0xfff0c4, 0xffd06a, 0xff7a6a, 0x8fe3b8, 0x9fd8ff, 0xffb6d8];
+    const N = 420;
+    const pos = new Float32Array(N * 3);
+    const col = new Float32Array(N * 3);
+    const c = new THREE.Color();
+    for (let i = 0; i < N; i++) {
+      const t = i / N;
+      const y = 1.6 + t * 13.0;
+      const a = t * Math.PI * 2 * 7.5;
+      // 부드럽게 좁아지는 실루엣을 따라 (층 경계에서 띠처럼 뭉치지 않게)
+      const r = Math.pow(Math.max(0.04, 1 - y / 16.4), 0.92) * 5.0 * 0.98 + 0.05 + Math.sin(t * 40) * 0.05;
+      pos[i * 3] = Math.cos(a) * r;
+      pos[i * 3 + 1] = y;
+      pos[i * 3 + 2] = Math.sin(a) * r;
+      c.setHex(palette[i % palette.length]);
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const mkMat = (op, size) => new THREE.PointsMaterial({
+      size, map: flakeTex, vertexColors: true, transparent: true, opacity: op,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const layerA = new THREE.Points(g, mkMat(0.95, 0.34));
+    const layerB = new THREE.Points(g, mkMat(0.0, 0.62));
+    layerA.frustumCulled = false; layerB.frustumCulled = false;
+    treeGroup.add(layerA, layerB);
+
+    // 전구 본체 (작은 구슬)
+    const bulbGeo = new THREE.SphereGeometry(0.055, 6, 5);
+    const bulbMat = new THREE.MeshStandardMaterial({ color: 0xfff2cf, emissive: 0xffcf8f, emissiveIntensity: 2.2 });
+    const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, 180);
+    const d = new THREE.Object3D();
+    for (let i = 0; i < 180; i++) {
+      const idx = Math.floor((i / 180) * N);
+      d.position.set(pos[idx * 3], pos[idx * 3 + 1], pos[idx * 3 + 2]);
+      d.scale.setScalar(1);
+      d.updateMatrix();
+      bulbs.setMatrixAt(i, d.matrix);
+    }
+    bulbs.frustumCulled = false;
+    treeGroup.add(bulbs);
+
+    world.treeLights = { layerA, layerB, bulbs };
+  }
+
+  // 트리 안쪽 따뜻한 빛
+  {
+    const l = new THREE.PointLight(0xffc070, 58, 36, 2);
+    l.position.set(0, 6.5, 0);
+    treeGroup.add(l);
+    world.treeLight = l;
+  }
+
+  // 선물 상자
+  {
+    const R = mulberry32(606);
+    const ribbons = [0xd93a34, 0xffd479, 0x7fc8ea, 0xf18fba, 0x7fd8b6];
+    const boxes = [
+      { x: 4.9, z: 1.0, s: 1.0, ry: 0.4 },
+      { x: -5.2, z: 0.4, s: 0.85, ry: -0.7 },
+      { x: 3.1, z: 4.4, s: 1.15, ry: 0.2 },
+      { x: -3.4, z: 4.6, s: 0.8, ry: 1.1 },
+      { x: 0.6, z: 5.5, s: 0.9, ry: 0.9 },
+      { x: -4.4, z: -2.4, s: 0.75, ry: 2.0 },
+    ];
+    boxes.forEach((b, i) => {
+      const g = new THREE.Group();
+      const y = groundHeight(b.x, b.z - 4);
+      g.position.set(b.x, y, b.z + 0);
+      g.position.z += -4;
+      g.rotation.y = b.ry;
+      const hue = [0xb5382f, 0x2f6f8f, 0x4a7a4a, 0xc9a24a, 0x8a5a8f, 0x9d3232][i % 6];
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1 * b.s, 0.95 * b.s, 1.1 * b.s),
+        new THREE.MeshStandardMaterial({ color: hue, roughness: 0.72 })
+      );
+      box.position.y = 0.48 * b.s; box.castShadow = true; box.receiveShadow = true;
+      g.add(box);
+      const ribMat = new THREE.MeshStandardMaterial({ color: ribbons[i % ribbons.length], roughness: 0.55, metalness: 0.2 });
+      const r1 = new THREE.Mesh(new THREE.BoxGeometry(0.16 * b.s, 1.0 * b.s, 1.14 * b.s), ribMat);
+      r1.position.y = 0.48 * b.s; g.add(r1);
+      const r2 = new THREE.Mesh(new THREE.BoxGeometry(1.14 * b.s, 1.0 * b.s, 0.16 * b.s), ribMat);
+      r2.position.y = 0.48 * b.s; g.add(r2);
+      const bow = new THREE.Mesh(new THREE.TorusGeometry(0.16 * b.s, 0.06 * b.s, 6, 12), ribMat);
+      bow.position.y = 1.0 * b.s; bow.rotation.x = Math.PI / 2; g.add(bow);
+      const snowTop = new THREE.Mesh(new THREE.BoxGeometry(1.14 * b.s, 0.06 * b.s, 1.14 * b.s), matSnowFlat);
+      snowTop.position.y = 0.97 * b.s; g.add(snowTop);
+      treeGroup.add(g);
+    });
+  }
+
+  /* ------------------------------- 오너먼트 슬롯 */
+  const SLOT_COUNT = 64;
+  const SLOT_OUT = 0.9;      // 가지 겉면에서 이만큼 바깥에 매단다 (원뿔에 파묻히지 않게)
+  const slots = [];
+  for (let i = 0; i < SLOT_COUNT; i++) {
+    const t = (i + 0.5) / SLOT_COUNT;
+    // 층별로 고르게 퍼지도록 높이를 비선형으로
+    const y = 1.75 + Math.pow(t, 1.02) * 11.9;
+    const a = i * 2.399963 + 0.55;
+    const r = treeRadiusAtHeight(y) + SLOT_OUT;
+    slots.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
+  }
+
+  const ornamentLayer = new THREE.Group();
+  treeGroup.add(ornamentLayer);
+
+  world.tree = {
+    group: treeGroup,
+    pos: new THREE.Vector3(0, treeY, -4),
+    slots,
+    layer: ornamentLayer,
+    ornaments: [],
+    meshes: [],
+    radius: 5.6,
+  };
+
+  world.addOrnament = (data, slotIndex, animate) => {
+    let idx = typeof slotIndex === 'number' && slotIndex >= 0 && slotIndex < SLOT_COUNT ? slotIndex : -1;
+    if (idx < 0 || world.tree.ornaments.some((o) => o.slotIndex === idx)) {
+      idx = 0;
+      const used = new Set(world.tree.ornaments.map((o) => o.slotIndex));
+      while (used.has(idx) && idx < SLOT_COUNT) idx++;
+      if (idx >= SLOT_COUNT) idx = world.tree.ornaments.length % SLOT_COUNT;
+    }
+    const p = slots[idx];
+    const g = createOrnament({ ...data, slot_index: idx }, glowTex);
+    // 안쪽을 향해 살짝 기울여 매달기
+    const a = Math.atan2(p.z, p.x);
+    g.position.set(p.x, p.y, p.z);
+    g.rotation.y = -a + Math.PI / 2;
+    g.rotation.z = Math.sin(a) * 0.12;
+    g.userData.baseZ = g.rotation.z;
+    g.userData.baseRotY = g.rotation.y;
+    ornamentLayer.add(g);
+
+    /* 가지에 거는 쇠고리/끈 — 오너먼트 위에서 안쪽(가지 겉면)으로 살짝 기운다 */
+    const inw = 0.9;
+    const dW = new THREE.Vector3(-Math.cos(a) * inw, -0.22, -Math.sin(a) * inw).normalize();
+    const invY = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -g.rotation.y, 0));
+    const dL = dW.clone().applyQuaternion(invY);
+    const hookStart = new THREE.Vector3(0, 0.46, 0);
+    const hookLen = 1.02;
+    const twine = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.017, 0.017, hookLen, 6),
+      new THREE.MeshStandardMaterial({ color: 0xd9c193, roughness: 0.72, metalness: 0.15 })
+    );
+    twine.position.copy(hookStart).addScaledVector(dL, hookLen * 0.5);
+    twine.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dL);
+    twine.castShadow = false;
+    g.add(twine);
+    const hookRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.055, 0.014, 6, 12, Math.PI * 1.4),
+      new THREE.MeshStandardMaterial({ color: 0xe2c896, roughness: 0.5, metalness: 0.35 })
+    );
+    hookRing.position.copy(hookStart).addScaledVector(dL, hookLen);
+    hookRing.castShadow = false;
+    g.add(hookRing);
+
+    const rec = {
+      group: g, slotIndex: idx,
+      slotX: p.x, slotY: p.y, slotZ: p.z,
+      data: g.userData.ornament,
+      hit: g.userData.hit,
+      phase: g.userData.phase,
+      born: animate ? performance.now() : 0,
+    };
+    if (g.userData.hit) g.userData.hit.userData.ornamentRec = rec;
+    world.tree.ornaments.push(rec);
+    g.traverse((o) => { if (o.isMesh) world.tree.meshes.push(o); });
+    if (animate) {
+      g.scale.setScalar(ORN_SCALE * 0.01);
+      rec.anim = { from: new THREE.Vector3(p.x, p.y + 9, p.z), t: 0 };
+    }
+    return rec;
+  };
+
+  world.removeOrnament = (id) => {
+    const idx = world.tree.ornaments.findIndex((o) => String(o.data.id) === String(id));
+    if (idx < 0) return false;
+    const rec = world.tree.ornaments[idx];
+    rec.group.traverse((o) => {
+      if (o.isMesh) {
+        const mi = world.tree.meshes.indexOf(o);
+        if (mi >= 0) world.tree.meshes.splice(mi, 1);
+      }
+    });
+    ornamentLayer.remove(rec.group);
+    world.tree.ornaments.splice(idx, 1);
+    return true;
+  };
+
+  world.clearOrnaments = () => {
+    while (ornamentLayer.children.length) ornamentLayer.remove(ornamentLayer.children[0]);
+    world.tree.ornaments.length = 0;
+    world.tree.meshes.length = 0;
+  };
+
+  world.freeSlotIndex = () => {
+    const used = new Set(world.tree.ornaments.map((o) => o.slotIndex));
+    for (let i = 0; i < SLOT_COUNT; i++) if (!used.has(i)) return i;
+    return world.tree.ornaments.length % SLOT_COUNT;
+  };
+
+  /* ------------------------------- 오너먼트 강조 (달린 위치 스포트라이트) */
+  const ringTex = ringTexture();
+  const sparkTex = sparkTexture();
+
+  world.clearOrnamentHighlight = (id) => {
+    const list = id == null
+      ? world.tree.ornaments.slice()
+      : world.tree.ornaments.filter((o) => String(o.data.id) === String(id));
+    for (const rec of list) {
+      if (rec.hlFx) {
+        rec.group.remove(rec.hlFx.group);
+        rec.hlFx.rings.forEach((sp) => sp.material.dispose());
+        rec.hlFx.halo.material.dispose();
+        rec.hlFx.sparks.forEach((sp) => sp.material.dispose());
+        rec.hlFx = null;
+      }
+      if (rec.hlLight) {
+        rec.group.remove(rec.hlLight);
+        rec.hlLight.dispose();
+        rec.hlLight = null;
+      }
+      if (rec.hl) {
+        const g = rec.group;
+        g.position.set(rec.slotX, rec.slotY, rec.slotZ);
+        g.rotation.z = g.userData.baseZ || 0;
+        g.rotation.y = rec.hl.baseRotY;
+        g.scale.setScalar(rec.hl.baseScale);
+        if (g.userData.glow) g.userData.glow.scale.set(2.0, 2.0, 1);
+        rec.hl = null;
+      }
+    }
+  };
+
+  /**
+   * 오너먼트를 금빛으로 강조한다: 통통 튀는 바운스 + 금빛 링/빛망울/반짝이.
+   * opts = { dur, delay, rings, sparks }
+   */
+  world.highlightOrnament = (id, opts = {}) => {
+    const rec = world.tree.ornaments.find((o) => String(o.data.id) === String(id));
+    if (!rec) return null;
+    world.clearOrnamentHighlight();
+    const g = rec.group;
+    const dur = opts.dur != null ? opts.dur : 2.2;
+    const baseRotY = g.userData.baseRotY != null ? g.userData.baseRotY : g.rotation.y;
+    rec.hl = {
+      t: 0, dur,
+      delay: opts.delay || 0,
+      baseRotZ: g.rotation.z,
+      baseRotY,
+      baseScale: rec.anim ? ORN_SCALE : (g.scale.x > 0.05 ? g.scale.x : ORN_SCALE),
+    };
+    // 달려 내려오는 중이었다면 바로 제자리에 놓고 바운스를 시작한다
+    if (rec.anim) {
+      rec.anim = null;
+      g.position.set(rec.slotX, rec.slotY, rec.slotZ);
+      g.scale.setScalar(ORN_SCALE);
+    }
+
+    const fx = new THREE.Group();
+    const rings = [];
+    const nRings = opts.rings != null ? opts.rings : 3;
+    for (let i = 0; i < nRings; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: ringTex, color: 0xffd27a, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      sp.scale.set(0.01, 0.01, 1);
+      fx.add(sp);
+      rings.push(sp);
+    }
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, color: 0xffd98a, transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    halo.scale.set(1.5, 1.5, 1);
+    fx.add(halo);
+
+    // 톡톡 튀는 금빛 반짝이
+    const sparks = [];
+    const nSparks = opts.sparks != null ? opts.sparks : 8;
+    for (let i = 0; i < nSparks; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: sparkTex, color: 0xffe9b0, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      const a = (i / nSparks) * Math.PI * 2 + Math.random() * 0.5;
+      sp.userData.dir = new THREE.Vector3(Math.cos(a), 0.35 + Math.random() * 0.9, Math.sin(a)).normalize();
+      sp.userData.spd = 0.7 + Math.random() * 0.9;
+      sp.userData.lag = Math.random() * 0.22;
+      sp.userData.spin = (Math.random() - 0.5) * 4.5;
+      sp.scale.set(0.24, 0.24, 1);
+      fx.add(sp);
+      sparks.push(sp);
+    }
+    if (!opts.noLight) {
+      const light = new THREE.PointLight(0xffcf8a, 0, 5.2, 2);
+      fx.add(light);
+      rec.hlLight = light;
+    }
+    g.add(fx);
+    rec.hlFx = { group: fx, rings, halo, sparks };
+    return rec;
+  };
+
+  /* ------------------------------- 친구가 만든 눈사람 (눈송이 30개) */
+  world.addSnowman = (opt = {}) => {
+    const x = Number(opt.x) || 0;
+    const z = Number(opt.z) || 0;
+    const y = groundHeight(x, z);
+    const s = opt.scale || 1.0;
+    const g = buildSnowman(opt);
+    g.position.set(x, y, z);
+    g.rotation.y = opt.rot || 0;
+    g.scale.setScalar(0.001);
+    scene.add(g);
+
+    const rec = {
+      group: g, scale: s, baseY: y, homeRot: g.rotation.y,
+      center: new THREE.Vector3(x, y + 0.55 * s, z),
+      head: new THREE.Vector3(x, y + 1.23 * s, z),
+      hitT: 0, cooldown: 0, phase: Math.random() * Math.PI * 2,
+      pop: 0, mine: !!opt.mine, species: opt.species || 'deer',
+    };
+    world.snowmen.push(rec);
+    return g;
+  };
+
+  /* 눈오리 — 빈 눈밭을 톡 누르면 그 자리에 뿅 */
+  world.addSnowDuck = (opt = {}) => {
+    const x = Number(opt.x) || 0;
+    const z = Number(opt.z) || 0;
+    const y = groundHeight(x, z);
+    const s = opt.scale || 1;
+    const g = buildSnowDuck({ scale: s });
+    g.position.set(x, y, z);
+    g.rotation.y = opt.rot || 0;
+    g.scale.setScalar(0.001);
+    scene.add(g);
+    const rec = {
+      group: g, scale: s, baseY: y, homeRot: g.rotation.y,
+      center: new THREE.Vector3(x, y + 0.3 * s, z),
+      pop: 0, phase: Math.random() * Math.PI * 2, mine: !!opt.mine,
+    };
+    world.ducks.push(rec);
+    return rec;
+  };
+
+  world.meltSnowDuck = (rec) => {
+    if (!rec || rec.melting != null) return false;
+    rec.melting = 0;
+    return true;
+  };
+
+  /* 눈사람 치우기 — 살짝 녹아내린 뒤 사라진다 */
+  world.meltSnowman = (rec) => {
+    if (!rec || rec.melting != null) return false;
+    rec.melting = 0;
+    return true;
+  };
+
+  {
+    const fill = new THREE.DirectionalLight(0xa9c8ef, 0.5);
+    fill.position.set(-8, 14, 30);
+    scene.add(fill);
+    const fill2 = new THREE.DirectionalLight(0xffe2bb, 0.28);
+    fill2.position.set(10, 6, 18);
+    scene.add(fill2);
+  }
+
+  /* ---------------------------------------------------- 오두막 */
+  const smokePuffs = [];
+  const windowGlows = [];
+  {
+    const cabin = new THREE.Group();
+    cabin.position.set(-16.5, groundHeight(-16.5, -17), -17);
+    cabin.rotation.y = 0.52;
+    scene.add(cabin);
+
+    const W = 11.2, D = 8.6, H = 4.4;
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(W + 0.6, 0.55, D + 0.5), matStoneTex);
+    base.position.y = -0.05; base.receiveShadow = true; base.castShadow = true;
+    cabin.add(base);
+
+    const w1 = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), matWood);
+    w1.position.y = H / 2 + 0.2;
+    w1.castShadow = true; w1.receiveShadow = true;
+    cabin.add(w1);
+
+    {
+      const geo = new THREE.CylinderGeometry(0.26, 0.26, 0.52, 8);
+      const inst = new THREE.InstancedMesh(geo, matLog, 36);
+      const d = new THREE.Object3D();
+      let n = 0;
+      for (let lvl = 0; lvl < 9; lvl++) {
+        const y = 0.5 + lvl * 0.5;
+        const alongX = lvl % 2 === 0;
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+          if (alongX) {
+            d.position.set(sx * (W / 2 + 0.16), y, sz * (D / 2 - 0.25));
+            d.rotation.set(0, 0, Math.PI / 2);
+          } else {
+            d.position.set(sx * (W / 2 - 0.25), y, sz * (D / 2 + 0.16));
+            d.rotation.set(Math.PI / 2, 0, 0);
+          }
+          d.scale.setScalar(1);
+          d.updateMatrix(); inst.setMatrixAt(n++, d.matrix);
+        }
+      }
+      inst.castShadow = true;
+      cabin.add(inst);
+    }
+
+    {
+      const s = new THREE.Shape();
+      s.moveTo(-W / 2, 0); s.lineTo(W / 2, 0); s.lineTo(0, 3.3); s.lineTo(-W / 2, 0);
+      const g = new THREE.ExtrudeGeometry(s, { depth: D, bevelEnabled: false });
+      g.translate(0, 0, -D / 2);
+      const m = new THREE.Mesh(g, matWoodDark);
+      m.position.y = H + 0.2;
+      m.castShadow = true; m.receiveShadow = true;
+      cabin.add(m);
+    }
+
+    const ridgeY = H + 0.2 + 3.3;
+    const roofAngle = Math.atan2(3.3, D / 2 + 0.9);
+    for (const side of [1, -1]) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(W + 2.2, 0.26, 6.6), new THREE.MeshStandardMaterial({ color: 0x3a2c22, roughness: 0.9 }));
+      panel.position.set(0, (ridgeY + H + 0.1) / 2 + 0.05, side * 2.75);
+      panel.rotation.x = side * roofAngle;
+      panel.castShadow = true; panel.receiveShadow = true;
+      cabin.add(panel);
+
+      const snow = new THREE.Mesh(new THREE.BoxGeometry(W + 2.35, 0.2, 6.7), matSnowFlat);
+      snow.position.set(0, panel.position.y + 0.2 * Math.cos(roofAngle), side * (2.75 + 0.18 * Math.sin(roofAngle)));
+      snow.rotation.x = side * roofAngle;
+      snow.castShadow = true; snow.receiveShadow = true;
+      cabin.add(snow);
+    }
+    {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(W + 2.6, 0.3, 0.6), new THREE.MeshStandardMaterial({ color: 0x2f241c, roughness: 0.9 }));
+      beam.position.set(0, ridgeY + 0.02, 0); beam.castShadow = true;
+      cabin.add(beam);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(W + 2.8, 0.24, 0.8), matSnowFlat);
+      cap.position.set(0, ridgeY + 0.24, 0); cap.castShadow = true;
+      cabin.add(cap);
+    }
+
+    {
+      const geo = new THREE.ConeGeometry(0.055, 0.45, 5);
+      const mat = new THREE.MeshStandardMaterial({ color: 0xd6ecff, roughness: 0.25, metalness: 0.05, transparent: true, opacity: 0.9 });
+      const inst = new THREE.InstancedMesh(geo, mat, 26);
+      const d = new THREE.Object3D();
+      const R = mulberry32(17);
+      for (let i = 0; i < 26; i++) {
+        const sx = (i % 2 === 0 ? 1 : -1);
+        d.position.set(-(W + 2) / 2 + (i / 25) * (W + 2), 4.32 + R() * 0.1, sx * 5.35);
+        d.rotation.set(Math.PI, 0, 0);
+        const s = 0.6 + R() * 1.1;
+        d.scale.set(1, s, 1);
+        d.updateMatrix(); inst.setMatrixAt(i, d.matrix);
+      }
+      cabin.add(inst);
+    }
+
+    {
+      const ch = new THREE.Mesh(new THREE.BoxGeometry(1.35, 5.6, 1.35), matStoneTex);
+      ch.position.set(-3.1, 6.9, -2.6);
+      ch.castShadow = true; ch.receiveShadow = true;
+      cabin.add(ch);
+      const capSnow = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.26, 1.6), matSnowFlat);
+      capSnow.position.set(-3.1, 9.75, -2.6); capSnow.castShadow = true;
+      cabin.add(capSnow);
+      for (let i = 0; i < 10; i++) {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: smokeTex, transparent: true, opacity: 0, depthWrite: false, color: 0xdde9fb,
+        }));
+        const s = 0.5 + Math.random() * 0.5;
+        sp.scale.set(s, s, 1);
+        sp.position.set(-3.1 + (Math.random() - 0.5) * 0.3, 10.0, -2.6 + (Math.random() - 0.5) * 0.3);
+        sp.userData = { seed: i / 10, speed: 0.5 + Math.random() * 0.25, sway: 0.3 + Math.random() * 0.5 };
+        cabin.add(sp);
+        smokePuffs.push(sp);
+      }
+    }
+
+    const makeWindow = (w, h) => {
+      const g = new THREE.Group();
+      const pane = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshStandardMaterial({ color: 0x2a1d12, emissive: 0xffb45e, emissiveIntensity: 1.5, roughness: 1 })
+      );
+      pane.position.z = 0.01;
+      g.add(pane);
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0x4b2f1c, roughness: 0.85 });
+      const t = 0.13;
+      const top = new THREE.Mesh(new THREE.BoxGeometry(w + t * 2, t, 0.12), frameMat); top.position.y = h / 2;
+      const bot = top.clone(); bot.position.y = -h / 2;
+      const lft = new THREE.Mesh(new THREE.BoxGeometry(t, h + t * 2, 0.12), frameMat); lft.position.x = -w / 2;
+      const rgt = lft.clone(); rgt.position.x = w / 2;
+      const midV = new THREE.Mesh(new THREE.BoxGeometry(t * 0.7, h, 0.1), frameMat);
+      const midH = new THREE.Mesh(new THREE.BoxGeometry(w, t * 0.7, 0.1), frameMat);
+      g.add(top, bot, lft, rgt, midV, midH);
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.14, 0.34), matSnowFlat);
+      sill.position.set(0, -h / 2 - 0.12, 0.1);
+      g.add(sill);
+      return g;
+    };
+    for (const [x, y, z, ry] of [[-3.05, 2.65, D / 2 + 0.06, 0], [3.05, 2.65, D / 2 + 0.06, 0], [W / 2 + 0.06, 2.6, -1.3, Math.PI / 2]]) {
+      const win = makeWindow(1.55, 1.45);
+      win.position.set(x, y, z); win.rotation.y = ry;
+      cabin.add(win);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, color: 0xffbe7a, transparent: true, opacity: 0.5,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      glow.scale.set(3.6, 3.2, 1);
+      glow.position.set(x + (ry ? 0.35 : 0), y, z + (ry ? 0 : 0.28));
+      cabin.add(glow);
+      windowGlows.push(glow);
+    }
+
+    {
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.55, 3.0, 0.14), matWoodDark);
+      door.position.set(0.1, 1.72, D / 2 + 0.05);
+      door.castShadow = true;
+      cabin.add(door);
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.9, 3.2, 0.1), new THREE.MeshStandardMaterial({ color: 0x4a2e1a, roughness: 0.9 }));
+      frame.position.set(0.1, 1.75, D / 2 - 0.01);
+      cabin.add(frame);
+      const round = new THREE.Mesh(new THREE.CircleGeometry(0.26, 20), new THREE.MeshStandardMaterial({ color: 0x3a2616, emissive: 0xffb45e, emissiveIntensity: 1.1 }));
+      round.position.set(0.1, 2.45, D / 2 + 0.13);
+      cabin.add(round);
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), new THREE.MeshStandardMaterial({ color: 0xd9b06a, roughness: 0.35, metalness: 0.7 }));
+      knob.position.set(0.72, 1.62, D / 2 + 0.14);
+      cabin.add(knob);
+      const wreath = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.09, 8, 18), new THREE.MeshStandardMaterial({ color: 0x2d5c3c, roughness: 0.9 }));
+      wreath.position.set(0.1, 2.45, D / 2 + 0.16);
+      cabin.add(wreath);
+      const bow = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.16, 0.06), new THREE.MeshStandardMaterial({ color: 0xb5382f, roughness: 0.7 }));
+      bow.position.set(0.1, 2.12, D / 2 + 0.18);
+      cabin.add(bow);
+      const step1 = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.2, 0.7), matWoodDark);
+      step1.position.set(0.1, 0.12, D / 2 + 1.5); step1.receiveShadow = true; cabin.add(step1);
+      const step2 = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.2, 0.6), matWoodDark);
+      step2.position.set(0.1, -0.02, D / 2 + 2.05); step2.receiveShadow = true; cabin.add(step2);
+    }
+
+    {
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.22, 2.6), matWoodDark);
+      deck.position.set(0, 0.28, D / 2 + 1.25);
+      deck.receiveShadow = true; deck.castShadow = true;
+      cabin.add(deck);
+      for (const sx of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 2.5, 8), matLog);
+        post.position.set(sx * 3.15, 1.6, D / 2 + 2.35);
+        post.castShadow = true;
+        cabin.add(post);
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.3, 0.24),
+          new THREE.MeshStandardMaterial({ color: 0x2a1a0e, emissive: 0xffb765, emissiveIntensity: 1.5 }));
+        lamp.position.set(sx * 3.15, 2.62, D / 2 + 2.35);
+        cabin.add(lamp);
+        const lampCap = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.16, 4), new THREE.MeshStandardMaterial({ color: 0x2a1c10, roughness: 0.9 }));
+        lampCap.position.set(sx * 3.15, 2.85, D / 2 + 2.35);
+        lampCap.rotation.y = Math.PI / 4;
+        cabin.add(lampCap);
+        const gl = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: glowTex, color: 0xffc27a, transparent: true, opacity: 0.7,
+          blending: THREE.AdditiveBlending, depthWrite: false,
+        }));
+        gl.scale.set(2.0, 2.0, 1);
+        gl.position.copy(lamp.position);
+        cabin.add(gl);
+        windowGlows.push(gl);
+      }
+      const awn = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.18, 3.0), new THREE.MeshStandardMaterial({ color: 0x3a2c22, roughness: 0.9 }));
+      awn.position.set(0, 2.92, D / 2 + 1.4);
+      awn.rotation.x = 0.08;
+      awn.castShadow = true;
+      cabin.add(awn);
+      const awnSnow = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.18, 3.05), matSnowFlat);
+      awnSnow.position.set(0, 3.08, D / 2 + 1.4);
+      awnSnow.rotation.x = 0.08;
+      cabin.add(awnSnow);
+      for (const sx of [-1, 1]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 2.4), matLog);
+        rail.position.set(sx * 3.15, 1.35, D / 2 + 1.25);
+        cabin.add(rail);
+        for (let i = 0; i < 4; i++) {
+          const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.9, 6), matLog);
+          bal.position.set(sx * 3.15, 0.85, D / 2 + 0.25 + i * 0.62);
+          cabin.add(bal);
+        }
+      }
+      const bulbGeo = new THREE.SphereGeometry(0.055, 6, 5);
+      const bulbMat = new THREE.MeshStandardMaterial({ color: 0xfff0cf, emissive: 0xffcf8f, emissiveIntensity: 2.4 });
+      const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, 26);
+      const d = new THREE.Object3D();
+      let n = 0;
+      for (const sx of [-1, 1]) {
+        for (let i = 0; i < 13; i++) {
+          const t = i / 12;
+          const x = sx * lerp(3.15, 5.4, t);
+          const sag = Math.sin(t * Math.PI) * 0.42;
+          const y = lerp(2.6, 3.9, t) - sag;
+          const z = lerp(D / 2 + 2.35, D / 2 + 0.12, t);
+          d.position.set(x, y, z);
+          d.scale.setScalar(1);
+          d.updateMatrix(); bulbs.setMatrixAt(n++, d.matrix);
+        }
+      }
+      cabin.add(bulbs);
+    }
+
+    {
+      const g = new THREE.CylinderGeometry(0.16, 0.16, 1.3, 7);
+      const inst = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ color: 0x7a4c2a, roughness: 0.9 }), 12);
+      const d = new THREE.Object3D();
+      let n = 0;
+      for (let row = 0; row < 3; row++) {
+        for (let i = 0; i < 4; i++) {
+          d.position.set(-6.6 + i * 0.34, 0.2 + row * 0.3, D / 2 + 0.6 + (row % 2) * 0.10);
+          d.rotation.set(0, 0, Math.PI / 2);
+          d.rotation.y = 0.15;
+          d.updateMatrix(); inst.setMatrixAt(n++, d.matrix);
+        }
+      }
+      inst.castShadow = true;
+      cabin.add(inst);
+    }
+
+    for (let i = 0; i < 5; i++) {
+      const mound = new THREE.Mesh(new THREE.SphereGeometry(1.1 + Math.random() * 0.4, 10, 8), matSnowFlat);
+      mound.scale.set(1, 0.32, 0.6);
+      mound.position.set(-5 + i * 2.5, 4.5, D / 2 + 0.2);
+      cabin.add(mound);
+    }
+
+    world.cabin = cabin;
+
+    const cl = new THREE.PointLight(0xffb066, 26, 26, 2);
+    cl.position.set(0, 2.9, -1.6);
+    cabin.add(cl);
+    world.cabinLight = cl;
+
+    const porch = new THREE.PointLight(0xffc07a, 18, 14, 2);
+    porch.position.set(0, 3.1, 5.6);
+    cabin.add(porch);
+
+    const gableWin = new THREE.Mesh(
+      new THREE.CircleGeometry(0.42, 20),
+      new THREE.MeshStandardMaterial({ color: 0x3a2616, emissive: 0xffb45e, emissiveIntensity: 1.7 })
+    );
+    gableWin.position.set(0, 6.0, D / 2 + 0.03);
+    cabin.add(gableWin);
+    const gableRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.06, 6, 20), new THREE.MeshStandardMaterial({ color: 0x4b2f1c, roughness: 0.9 }));
+    gableRing.position.copy(gableWin.position);
+    cabin.add(gableRing);
+  }
+
+  /* ---------------------------------------------------- 모닥불 */
+  {
+    const fx = 10.6, fz = 1.6;
+    const fy = groundHeight(fx, fz);
+    const fire = new THREE.Group();
+    fire.position.set(fx, fy, fz);
+    scene.add(fire);
+
+    const R = mulberry32(303);
+    const stoneGeo = new THREE.DodecahedronGeometry(0.22, 0);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const s = new THREE.Mesh(stoneGeo, new THREE.MeshStandardMaterial({
+        color: new THREE.Color().setHSL(0.6, 0.05, 0.24 + R() * 0.12), roughness: 0.95, flatShading: true,
+      }));
+      s.position.set(Math.cos(a) * 1.28, 0.06, Math.sin(a) * 1.28);
+      s.scale.set(0.9 + R() * 0.5, 0.7 + R() * 0.4, 0.9 + R() * 0.5);
+      s.rotation.y = R() * 3;
+      s.castShadow = true; s.receiveShadow = true;
+      fire.add(s);
+    }
+    const char = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 0.09, 12), new THREE.MeshStandardMaterial({ color: 0x3a1c0c, roughness: 1, emissive: 0xff5a10, emissiveIntensity: 1.4 }));
+    char.position.y = 0.05; fire.add(char);
+
+    const logGeo = new THREE.CylinderGeometry(0.115, 0.13, 1.15, 7);
+    for (let i = 0; i < 4; i++) {
+      const l = new THREE.Mesh(logGeo, new THREE.MeshStandardMaterial({ color: 0x402614, roughness: 0.95, emissive: 0x7a2205, emissiveIntensity: 0.35 }));
+      l.position.set(0, 0.16, 0);
+      l.rotation.set(Math.PI / 2 - 0.3, (i / 4) * Math.PI, 0);
+      l.castShadow = true;
+      fire.add(l);
+    }
+
+    const flames = [];
+    const flameSpec = [
+      { w: 1.05, h: 1.75, y: 0.87, o: 0.9, c: 0xffa050, ph: 0 },
+      { w: 0.7, h: 1.2, y: 0.6, o: 0.8, c: 0xffcf8a, ph: 1.7 },
+      { w: 0.4, h: 0.78, y: 0.39, o: 0.75, c: 0xfff0c8, ph: 3.1 },
+    ];
+    for (const s of flameSpec) {
+      const f = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: flameTex, color: s.c, transparent: true, opacity: s.o,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      f.scale.set(s.w, s.h, 1);
+      f.position.y = s.y;
+      f.userData = { base: s, phase: s.ph };
+      fire.add(f);
+      flames.push(f);
+    }
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, color: 0xff9a45, transparent: true, opacity: 0.42,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    glow.scale.set(3.6, 3.6, 1);
+    glow.position.y = 0.8;
+    fire.add(glow);
+
+    const EN = 60, ep = new Float32Array(EN * 3);
+    const es = new Float32Array(EN);
+    for (let i = 0; i < EN; i++) {
+      ep[i * 3] = (Math.random() - 0.5) * 0.7;
+      ep[i * 3 + 1] = Math.random() * 1.6;
+      ep[i * 3 + 2] = (Math.random() - 0.5) * 0.7;
+      es[i] = 0.35 + Math.random() * 0.9;
+    }
+    const eg = new THREE.BufferGeometry();
+    eg.setAttribute('position', new THREE.BufferAttribute(ep, 3));
+    const embers = new THREE.Points(eg, new THREE.PointsMaterial({
+      size: 0.075, map: flakeTex, color: 0xffb060, transparent: true, opacity: 0.9,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    fire.add(embers);
+
+    for (const [a, d] of [[0.7, 2.7], [3.9, 2.9]]) {
+      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 1.45, 9), matLog);
+      b.position.set(Math.cos(a) * d, 0.22, Math.sin(a) * d);
+      b.rotation.z = Math.PI / 2;
+      b.rotation.y = a + 0.4;
+      b.castShadow = true;
+      fire.add(b);
+      const sb = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.05, 0.34), matSnowFlat);
+      sb.position.set(Math.cos(a) * d, 0.4, Math.sin(a) * d);
+      sb.rotation.y = a + 0.4;
+      fire.add(sb);
+    }
+
+    const fl = new THREE.PointLight(0xff8a3a, 26, 20, 2);
+    fl.position.set(fx, fy + 1.3, fz);
+    fl.castShadow = false;
+    scene.add(fl);
+    world.fireLight = fl;
+    world.flames = flames;
+    world.fireGlow = glow;
+    world.embers = embers;
+    world.emberSpeeds = es;
+    world.firePos = new THREE.Vector3(fx, fy, fz);
+  }
+
+  /* ---------------------------------------------------- 눈사람들 */
+  const snowmanData = [
+    { x: -8.8, z: 4.2, s: 1.0, scarf: 0xb5382f, hat: true },
+    { x: 13.2, z: -10.6, s: 1.15, scarf: 0x2f6f8f, hat: true },
+    { x: 6.2, z: 12.2, s: 0.9, scarf: 0x4a7a4a, hat: false },
+    { x: 15.6, z: 7.4, s: 1.05, scarf: 0x8a5a8f, hat: true },
+    { x: -12.2, z: -8.6, s: 1.0, scarf: 0xc9a24a, hat: true },
+  ];
+  for (const cfg of snowmanData) {
+    const g = new THREE.Group();
+    const y = groundHeight(cfg.x, cfg.z);
+    g.position.set(cfg.x, y, cfg.z);
+    const s = cfg.s;
+    const snowMat2 = new THREE.MeshStandardMaterial({ color: 0xf4f9ff, roughness: 0.72 });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.8, 18, 14), snowMat2);
+    body.position.y = 0.78 * s; body.scale.setScalar(s); body.castShadow = true;
+    const mid = new THREE.Mesh(new THREE.SphereGeometry(0.6, 16, 12), snowMat2);
+    mid.position.y = 1.5 * s; mid.scale.setScalar(s); mid.castShadow = true;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.44, 16, 12), snowMat2);
+    head.position.y = 2.12 * s; head.scale.setScalar(s); head.castShadow = true;
+    for (const m of [body, mid, head]) g.add(m);
+
+    const coal = new THREE.MeshStandardMaterial({ color: 0x17130f, roughness: 0.85 });
+    for (const ex of [-0.15, 0.15]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055 * s, 8, 6), coal);
+      eye.position.set(ex * s, 2.2 * s, 0.4 * s);
+      g.add(eye);
+    }
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.07 * s, 0.34 * s, 8), new THREE.MeshStandardMaterial({ color: 0xe07a2f, roughness: 0.7 }));
+    nose.position.set(0, 2.11 * s, 0.5 * s);
+    nose.rotation.x = Math.PI / 2;
+    g.add(nose);
+    for (let i = 0; i < 3; i++) {
+      const btn = new THREE.Mesh(new THREE.SphereGeometry(0.05 * s, 8, 6), coal);
+      btn.position.set(0, (1.85 - i * 0.22) * s, 0.42 * s);
+      g.add(btn);
+    }
+    for (const sx of [-1, 1]) {
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.035 * s, 0.025 * s, 0.95 * s, 5), matLog);
+      arm.position.set(sx * 0.85 * s, 1.62 * s, 0);
+      arm.rotation.z = sx * 1.05;
+      arm.rotation.x = 0.15;
+      g.add(arm);
+    }
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.45 * s, 0.11 * s, 7, 16), new THREE.MeshStandardMaterial({ color: cfg.scarf, roughness: 0.9 }));
+    scarf.position.y = 1.87 * s;
+    scarf.rotation.x = Math.PI / 2;
+    g.add(scarf);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.2 * s, 0.55 * s, 0.09 * s), new THREE.MeshStandardMaterial({ color: cfg.scarf, roughness: 0.9 }));
+    tail.position.set(0.3 * s, 1.6 * s, 0.36 * s);
+    tail.rotation.z = 0.25;
+    g.add(tail);
+    if (cfg.hat) {
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.56 * s, 0.56 * s, 0.07 * s, 14), coal);
+      brim.position.y = 2.46 * s;
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(0.34 * s, 0.36 * s, 0.5 * s, 14), coal);
+      top.position.y = 2.72 * s;
+      g.add(brim, top);
+    }
+    const drift = new THREE.Mesh(new THREE.SphereGeometry(1.3 * s, 14, 10), new THREE.MeshStandardMaterial({ color: 0xe9f2ff, roughness: 0.95 }));
+    drift.scale.set(1, 0.13, 1);
+    drift.position.y = -0.04;
+    g.add(drift);
+
+    g.rotation.y = Math.random() * Math.PI * 2;
+    scene.add(g);
+    world.snowmen.push({
+      group: g, scale: s, baseY: y, homeRot: g.rotation.y,
+      center: new THREE.Vector3(cfg.x, y + 1.15 * s, cfg.z),
+      head: new THREE.Vector3(cfg.x, y + 2.12 * s, cfg.z),
+      hitT: 0, cooldown: 0, phase: Math.random() * 6,
+    });
+  }
+
+  /* ---------------------------------------------------- 메모 목록 나무판 */
+  {
+    const sx = 8.6, sz = 8.2;
+    const sy = groundHeight(sx, sz);
+    const sign = new THREE.Group();
+    sign.position.set(sx, sy, sz);
+    sign.rotation.y = -2.25;
+    scene.add(sign);
+
+    const postGeo = new THREE.CylinderGeometry(0.1, 0.12, 2.1, 7);
+    for (const px of [-1.02, 1.02]) {
+      const p = new THREE.Mesh(postGeo, matLog);
+      p.position.set(px, 1.0, 0);
+      p.castShadow = true;
+      sign.add(p);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), matSnowFlat);
+      cap.position.set(px, 2.06, 0);
+      cap.scale.y = 0.5;
+      sign.add(cap);
+    }
+    const boardMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.85 });
+    const sideMat = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.9 });
+    const board = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.25, 0.12), [sideMat, sideMat, sideMat, sideMat, boardMat, boardMat]);
+    board.position.set(0, 1.55, 0.06);
+    board.castShadow = true;
+    sign.add(board);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.14, 0.36), matSnowFlat);
+    cap.position.set(0, 2.24, 0.05);
+    cap.castShadow = true;
+    sign.add(cap);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.22),
+      new THREE.MeshStandardMaterial({ color: 0x33220f, emissive: 0xffb765, emissiveIntensity: 1.8 }));
+    lamp.position.set(1.02, 2.32, 0);
+    sign.add(lamp);
+    const gl = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, color: 0xffc27a, transparent: true, opacity: 0.65,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    gl.scale.set(1.6, 1.6, 1); gl.position.copy(lamp.position);
+    sign.add(gl);
+
+    world.interactives.sign = {
+      group: sign, pos: new THREE.Vector3(sx, sy, sz), radius: 4.2,
+      board, label: '메모 목록 보기',
+    };
+  }
+
+  /* ---------------------------------------------------- 썰매 (언덕 곳곳에 3대) */
+  {
+    world.sleds = [];
+    const makeSled = (sx, sz, flagHex) => {
+      const sy = groundHeight(sx, sz);
+      const sled = new THREE.Group();
+      sled.position.set(sx, sy + 0.12, sz);
+      scene.add(sled);
+
+      const runnerMat = new THREE.MeshStandardMaterial({ color: 0x9d3232, roughness: 0.6 });
+      const slatMat = new THREE.MeshStandardMaterial({ color: 0x8a5a34, roughness: 0.85 });
+      for (const px of [-0.38, 0.38]) {
+        const run = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 1.9), runnerMat);
+        run.position.set(px, 0.05, 0);
+        sled.add(run);
+        const tip = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.28, 0.1), runnerMat);
+        tip.position.set(px, 0.16, 0.95);
+        tip.rotation.x = -0.6;
+        sled.add(tip);
+        for (const pz of [-0.6, 0.4]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.2, 0.07), runnerMat);
+          leg.position.set(px, 0.18, pz);
+          sled.add(leg);
+        }
+      }
+      for (let i = 0; i < 5; i++) {
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.06, 0.16), slatMat);
+        slat.position.set(0, 0.3, -0.72 + i * 0.38);
+        slat.castShadow = true;
+        sled.add(slat);
+      }
+      const snowTop = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.05, 0.5), matSnowFlat);
+      snowTop.position.set(0, 0.35, -0.4);
+      sled.add(snowTop);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.1, 5), matLog);
+      pole.position.set(-0.36, 0.85, -0.82);
+      sled.add(pole);
+      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.02), new THREE.MeshStandardMaterial({ color: flagHex, roughness: 0.8, side: THREE.DoubleSide }));
+      flag.position.set(-0.18, 1.3, -0.82);
+      sled.add(flag);
+      sled.scale.setScalar(1.18);
+      const rope = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.022, 5, 10), new THREE.MeshStandardMaterial({ color: 0xd9c39a, roughness: 1 }));
+      rope.position.set(0, 0.2, 0.98);
+      rope.rotation.x = Math.PI / 2;
+      sled.add(rope);
+
+      const gx = groundHeight(sx + 1, sz) - groundHeight(sx - 1, sz);
+      const gz = groundHeight(sx, sz + 1) - groundHeight(sx, sz - 1);
+      sled.rotation.y = Math.atan2(-gx, -gz);
+      const fx = Math.sin(sled.rotation.y), fz = Math.cos(sled.rotation.y);
+      const slopeF = (groundHeight(sx + fx * 1.1, sz + fz * 1.1) - groundHeight(sx - fx * 1.1, sz - fz * 1.1)) / 2.2;
+      sled.rotation.x = -Math.atan(slopeF) * 0.85;
+      sled.position.y = sy + 0.16;
+
+      const rec = {
+        group: sled, home: new THREE.Vector3(sx, sy + 0.16, sz),
+        homeRot: sled.rotation.y, pos: new THREE.Vector3(sx, sy + 0.16, sz),
+        radius: 3.2, riding: false, spawnT: 0,
+      };
+      world.sleds.push(rec);
+      return rec;
+    };
+
+    const sledA = makeSled(-21.5, 7.0, 0xc2453c);   // 언덕 위 출발점 (기존)
+    makeSled(-26.0, 13.5, 0x3f7fb8);                // 언덕 중턱 다른 편
+    makeSled(-24.0, -3.0, 0x4f9a5c);                // 언덕 반대쪽 사면
+    world.sled = sledA;                              // 기존 참조 호환
+    world.interactives.sled = { group: sledA.group, pos: sledA.home.clone(), radius: 3.6, label: '썰매 타기' };
+  }
+
+  /* ---------------------------------------------------- 축음기 */
+  {
+    const gx = -9.4, gz = -10.6;
+    const gy = groundHeight(gx, gz);
+    const gram = new THREE.Group();
+    gram.position.set(gx, gy, gz);
+    gram.rotation.y = 0.6;
+    scene.add(gram);
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.36, 0.85), new THREE.MeshStandardMaterial({ color: 0x5a3520, roughness: 0.7 }));
+    base.position.y = 0.18; base.castShadow = true;
+    gram.add(base);
+    const baseSnow = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.05, 0.9), matSnowFlat);
+    baseSnow.position.y = 0.38;
+    gram.add(baseSnow);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.035, 20), new THREE.MeshStandardMaterial({ color: 0x14100e, roughness: 0.5 }));
+    disc.position.y = 0.42;
+    gram.add(disc);
+    const label = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.04, 16), new THREE.MeshStandardMaterial({ color: 0xd8b06a, roughness: 0.6 }));
+    label.position.y = 0.425;
+    gram.add(label);
+    const horn = new THREE.Mesh(
+      new THREE.ConeGeometry(0.46, 0.85, 18, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0xc9a24a, roughness: 0.35, metalness: 0.75, side: THREE.DoubleSide })
+    );
+    horn.position.set(0.05, 0.95, -0.12);
+    horn.rotation.x = -2.5;
+    horn.rotation.z = 0.18;
+    gram.add(horn);
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.42, 8), new THREE.MeshStandardMaterial({ color: 0xb08c3c, roughness: 0.4, metalness: 0.7 }));
+    tube.position.set(0.02, 0.6, 0.02);
+    tube.rotation.x = 0.4;
+    gram.add(tube);
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.4, 0.3), matLog);
+    stand.position.set(-0.3, 0.6, 0.28);
+    stand.rotation.x = -0.4;
+    gram.add(stand);
+
+    world.gramophone = { group: gram, disc, pos: new THREE.Vector3(gx, gy, gz), radius: 3.2 };
+    world.interactives.music = { group: gram, pos: new THREE.Vector3(gx, gy, gz), radius: 3.2, label: '축음기' };
+  }
+
+  /* ---------------------------------------------------- 울타리 · 랜턴 · 돌길 */
+  {
+    const R = mulberry32(21);
+    const stoneGeo = new THREE.CylinderGeometry(0.26, 0.29, 0.05, 8);
+    const stones = new THREE.InstancedMesh(stoneGeo, new THREE.MeshStandardMaterial({ color: 0xc9d7ea, roughness: 0.96 }), 22);
+    const d = new THREE.Object3D();
+    for (let i = 0; i < 22; i++) {
+      const t = i / 21;
+      const x = Math.sin(t * 2.4) * 2.0 + (R() - 0.5) * 0.5;
+      const z = lerp(2.0, 13.0, t);
+      d.position.set(x, groundHeight(x, z) + 0.012, z);
+      d.rotation.set(0, R() * 3, 0);
+      d.scale.set(0.7 + R() * 0.6, 1, 0.7 + R() * 0.6);
+      d.updateMatrix(); stones.setMatrixAt(i, d.matrix);
+    }
+    stones.receiveShadow = true;
+    scene.add(stones);
+
+    // 광장 둘레 울타리 (트리 뒤쪽은 비워 둔다)
+    const fenceArc = (from, to, rad, segs) => {
+      for (let i = 0; i <= segs; i++) {
+        const a = lerp(from, to, i / segs);
+        const x = Math.cos(a) * rad, z = Math.sin(a) * rad - 4;
+        const y = groundHeight(x, z);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 1.15, 6), matLog);
+        post.position.set(x, y + 0.55, z);
+        post.castShadow = true;
+        scene.add(post);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 7, 5), matSnowFlat);
+        cap.position.set(x, y + 1.12, z);
+        cap.scale.z = 0.6;
+        scene.add(cap);
+        if (i < segs) {
+          const a2 = lerp(from, to, (i + 1) / segs);
+          const x2 = Math.cos(a2) * rad, z2 = Math.sin(a2) * rad - 4;
+          const mx = (x + x2) / 2, mz = (z + z2) / 2;
+          const my = groundHeight(mx, mz);
+          for (const hh of [0.42, 0.86]) {
+            const len = Math.hypot(x2 - x, z2 - z) * 1.05;
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, len), matLog);
+            rail.position.set(mx, my + hh, mz);
+            rail.rotation.y = Math.atan2(x2 - x, z2 - z);
+            scene.add(rail);
+          }
+        }
+      }
+    };
+    fenceArc(0.28, 1.15, 13.5, 8);
+    fenceArc(1.98, 2.85, 13.5, 8);
+
+    // 랜턴 기둥
+    for (const [x, z] of [[3.2, 9.6], [-3.6, 9.4], [12.2, 4.2], [-12.0, 2.0], [2.6, -13.0]]) {
+      const y = groundHeight(x, z);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.2, 6), matLog);
+      post.position.set(x, y + 1.05, z);
+      post.castShadow = true;
+      scene.add(post);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, 0.06), matLog);
+      arm.position.set(x + 0.18, y + 2.12, z);
+      scene.add(arm);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.22),
+        new THREE.MeshStandardMaterial({ color: 0x2a1a0e, emissive: 0xffb765, emissiveIntensity: 1.6 }));
+      lamp.position.set(x + 0.36, y + 1.9, z);
+      scene.add(lamp);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.14, 4), new THREE.MeshStandardMaterial({ color: 0x2a1c10, roughness: 0.9 }));
+      cap.position.set(x + 0.36, y + 2.11, z);
+      cap.rotation.y = Math.PI / 4;
+      scene.add(cap);
+      const gl = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, color: 0xffc27a, transparent: true, opacity: 0.7,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      gl.scale.set(1.9, 1.9, 1);
+      gl.position.copy(lamp.position);
+      scene.add(gl);
+    }
+  }
+
+  /* ---------------------------------------------------- 눈더미 */
+  {
+    const R = mulberry32(909);
+    const geo = new THREE.SphereGeometry(1, 12, 9);
+    const inst = new THREE.InstancedMesh(geo, matSnowFlat, 18);
+    const d = new THREE.Object3D();
+    let n = 0, guard = 0;
+    while (n < 18 && guard++ < 400) {
+      const a = R() * Math.PI * 2, r = 12 + R() * 30;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r - 4;
+      if (Math.hypot(x, z + 4) < 9) continue;
+      if (Math.hypot(x - 10.6, z - 1.6) < 5.5) continue;
+      if (Math.hypot(x - 8.6, z - 8.2) < 4) continue;
+      if (Math.hypot(x + 16.5, z + 17) < 11) continue;
+      const s = 0.55 + R() * 1.05;
+      d.position.set(x, groundHeight(x, z) - 0.12, z);
+      d.scale.set(s, s * 0.22, s * (0.65 + R() * 0.5));
+      d.rotation.set(0, R() * 3, 0);
+      d.updateMatrix(); inst.setMatrixAt(n++, d.matrix);
+    }
+    inst.castShadow = true; inst.receiveShadow = true;
+    scene.add(inst);
+  }
+
+  /* ---------------------------------------------------- 숲 */
+  {
+    const R = mulberry32(20261207);
+    const trees = [];
+    const sledA = new THREE.Vector2(-21.5, 7), sledB = new THREE.Vector2(-2, -1);
+    const segDist = (x, z) => {
+      const vx = sledB.x - sledA.x, vz = sledB.y - sledA.y;
+      const t = clamp(((x - sledA.x) * vx + (z - sledA.y) * vz) / (vx * vx + vz * vz), 0, 1);
+      return Math.hypot(x - (sledA.x + vx * t), z - (sledA.y + vz * t));
+    };
+    let guard = 0;
+    while (trees.length < 18 && guard++ < 1200) {
+      const a = R() * Math.PI * 2;
+      const r = 19 + Math.sqrt(R()) * 26;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r * 0.92 - 4;
+      if (Math.hypot(x, z + 4) < 17) continue;                 // 광장
+      if (Math.hypot(x + 16.5, z + 17) < 13) continue;          // 오두막
+      if (Math.hypot(x - 10.6, z - 1.6) < 8) continue;          // 모닥불
+      if (Math.hypot(x - 8.6, z - 8.2) < 4.5) continue;         // 나무판
+      if (Math.hypot(x - 0, z - 13.5) < 8) continue;            // 시작 지점
+      if (segDist(x, z) < 8) continue;                          // 썰매 길
+      if (Math.hypot(x + 9.4, z + 10.6) < 4.5) continue;        // 축음기
+      if (Math.hypot(x + 21.5, z - 7) < 8) continue;            // 썰매
+      if ((world.sleds || []).some((s) => Math.hypot(x - s.home.x, z - s.home.z) < 7)) continue;  // 썰매 자리
+      if (snowmanData.some((s) => Math.hypot(x - s.x, z - s.z) < 5)) continue;
+      if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 5)) continue;
+      trees.push({ x, z, s: 0.72 + R() * 0.8, rot: R() * Math.PI * 2 });
+    }
+
+    const trunkGeo = new THREE.CylinderGeometry(0.15, 0.26, 1.4, 7);
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0x4a3020, roughness: 0.95 }), trees.length);
+    const coneGeo = new THREE.ConeGeometry(1, 1, 8);
+    const layerSpec = [
+      { r: 2.0, h: 2.5, base: 0.8 },
+      { r: 1.62, h: 2.2, base: 2.05 },
+      { r: 1.2, h: 1.95, base: 3.25 },
+      { r: 0.78, h: 1.7, base: 4.35 },
+    ];
+    const greenInst = new THREE.InstancedMesh(coneGeo, matFir, trees.length * layerSpec.length);
+    const snowInst = new THREE.InstancedMesh(coneGeo, matSnow, trees.length * layerSpec.length);
+    const d = new THREE.Object3D();
+    let gi = 0, si = 0;
+    trees.forEach((tr, i) => {
+      const y = groundHeight(tr.x, tr.z);
+      d.position.set(tr.x, y + 0.68 * tr.s, tr.z);
+      d.rotation.set(0, tr.rot, 0);
+      d.scale.set(tr.s, tr.s, tr.s);
+      d.updateMatrix(); trunkInst.setMatrixAt(i, d.matrix);
+
+      layerSpec.forEach((L) => {
+        const cy = y + (L.base + L.h / 2) * tr.s;
+        d.position.set(tr.x, cy, tr.z);
+        d.rotation.set(0, tr.rot, 0);
+        d.scale.set(L.r * tr.s, L.h * tr.s, L.r * tr.s);
+        d.updateMatrix(); greenInst.setMatrixAt(gi++, d.matrix);
+
+        d.position.set(tr.x, cy + L.h * tr.s * 0.235, tr.z);
+        d.scale.set(L.r * 0.58 * tr.s, L.h * 0.45 * tr.s, L.r * 0.58 * tr.s);
+        d.updateMatrix(); snowInst.setMatrixAt(si++, d.matrix);
+      });
+    });
+    trunkInst.castShadow = true;
+    greenInst.castShadow = true; greenInst.receiveShadow = true;
+    snowInst.castShadow = true;
+    trunkInst.frustumCulled = false;
+    greenInst.frustumCulled = false;
+    snowInst.frustumCulled = false;
+    scene.add(trunkInst, greenInst, snowInst);
+
+    const driftGeo = new THREE.SphereGeometry(1.5, 10, 7);
+    const driftInst = new THREE.InstancedMesh(driftGeo, matSnowFlat, trees.length);
+    trees.forEach((tr, i) => {
+      const y = groundHeight(tr.x, tr.z);
+      d.position.set(tr.x, y + 0.02, tr.z);
+      d.rotation.set(0, tr.rot, 0);
+      d.scale.set(tr.s, 0.16, tr.s);
+      d.updateMatrix(); driftInst.setMatrixAt(i, d.matrix);
+    });
+    driftInst.receiveShadow = true;
+    scene.add(driftInst);
+  }
+
+  /* ---------------------------------------------------- 눈 내리기 */
+  const snow = { count: 520, pos: null, speed: null, phase: null, points: null };
+  {
+    const N = snow.count;
+    const pos = new Float32Array(N * 3);
+    const spd = new Float32Array(N);
+    const sph = new Float32Array(N);
+    const R = mulberry32(808);
+    for (let i = 0; i < N; i++) {
+      pos[i * 3] = (R() - 0.5) * 66;
+      pos[i * 3 + 1] = R() * 30 - 2;
+      pos[i * 3 + 2] = (R() - 0.5) * 66;
+      spd[i] = 0.9 + R() * 1.5;
+      sph[i] = R() * 6.28;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const m = new THREE.PointsMaterial({
+      size: 0.14, map: flakeTex, color: 0xffffff, transparent: true, opacity: 0.9,
+      depthWrite: false, sizeAttenuation: true,
+    });
+    const p = new THREE.Points(g, m);
+    p.frustumCulled = false;
+    scene.add(p);
+    snow.pos = pos; snow.speed = spd; snow.phase = sph; snow.points = p;
+  }
+
+  /* ---------------------------------------------------- 업데이트 */
+  let musicPlaying = false;
+  world.setMusicPlaying = (on) => { musicPlaying = on; };
+
+  world.update = (dt, t, playerPos, cameraPos) => {
+    // 불꽃
+    world.flames.forEach((f, i) => {
+      const p = f.userData.phase;
+      const b = f.userData.base;
+      const k = 1 + Math.sin(t * (6.5 + i * 1.9) + p) * 0.07 + Math.sin(t * 13.3 + p * 2) * 0.035;
+      f.scale.set(b.w * (1.06 - (k - 1) * 0.5), b.h * k, 1);
+      f.position.x = Math.sin(t * 3.1 + p) * 0.05;
+      f.material.opacity = b.o * (0.86 + Math.sin(t * 8.7 + p) * 0.12);
+    });
+    world.fireGlow.material.opacity = 0.40 + Math.sin(t * 6.4) * 0.06 + Math.sin(t * 11.7) * 0.03;
+    if (world.fireLight) {
+      world.fireLight.intensity = 24 + Math.sin(t * 8.3) * 2.8 + Math.sin(t * 19.1) * 1.8;
+    }
+    // 불티
+    {
+      const arr = world.embers.geometry.attributes.position.array;
+      const sp = world.emberSpeeds;
+      for (let i = 0; i < sp.length; i++) {
+        arr[i * 3 + 1] += dt * (0.7 + sp[i] * 0.8);
+        arr[i * 3] += Math.sin(t * 2 + i) * dt * 0.12;
+        if (arr[i * 3 + 1] > 3.4) { arr[i * 3 + 1] = 0.3; arr[i * 3] = (Math.random() - 0.5) * 0.6; arr[i * 3 + 2] = (Math.random() - 0.5) * 0.6; }
+      }
+      world.embers.geometry.attributes.position.needsUpdate = true;
+    }
+    // 연기
+    smokePuffs.forEach((sp, i) => {
+      const u = sp.userData;
+      const k = ((t * u.speed + u.seed) % 1);
+      sp.position.y = 9.95 + k * 5.2;
+      sp.position.x = -3.1 + Math.sin(k * 4 + u.seed * 6) * u.sway;
+      sp.position.z = -2.6 + Math.cos(k * 3.2 + u.seed * 4) * u.sway * 0.5;
+      const s = (0.5 + k * 1.9) * (0.8 + (i % 3) * 0.15);
+      sp.scale.set(s, s, 1);
+      sp.material.opacity = Math.sin(Math.min(1, k * 1.15) * Math.PI) * 0.55;
+    });
+    // 창문 불빛
+    windowGlows.forEach((g, i) => {
+      g.material.opacity = 0.42 + Math.sin(t * (2.1 + i * 0.7) + i) * 0.06;
+    });
+    if (world.cabinLight) {
+      world.cabinLight.intensity = 24 + Math.sin(t * 3.1) * 2.2 + Math.sin(t * 7.7) * 1.2;
+    }
+    // 트리 별
+    if (world.treeStar) {
+      world.treeStar.star.rotation.y += dt * 0.55;
+      const pulse = 0.66 + Math.sin(t * 2.2) * 0.12;
+      world.treeStar.halo.material.opacity = pulse;
+      world.treeStar.halo.scale.setScalar(5.8 + Math.sin(t * 2.2) * 0.5);
+      world.treeStar.light.intensity = 22 + Math.sin(t * 2.4) * 5;
+    }
+    // 트리 전구 반짝임
+    if (world.treeLights) {
+      const L = world.treeLights;
+      L.layerA.material.opacity = 0.72 + Math.sin(t * 2.1) * 0.22;
+      L.layerB.material.opacity = 0.22 + Math.max(0, Math.sin(t * 1.15 + 1.2)) * 0.55;
+      L.bulbs.material.emissiveIntensity = 1.9 + Math.sin(t * 3.1) * 0.7;
+    }
+    if (world.treeLight) world.treeLight.intensity = 44 + Math.sin(t * 1.7) * 5;
+    // 오너먼트 흔들림
+    const showTags = cameraPos ? cameraPos.distanceTo(world.tree.pos) < 26 : true;
+    world.tree.ornaments.forEach((o) => {
+      const g = o.group;
+      const ph = o.phase;
+      if (g.userData.nameTag) g.userData.nameTag.visible = showTags;
+      g.rotation.z = Math.sin(t * 1.15 + ph) * 0.09 + (g.userData.baseZ || 0);
+      if (o.anim) {
+        o.anim.t = Math.min(1, o.anim.t + dt * 1.5);
+        const k = o.anim.t;
+        const ease = 1 - Math.pow(1 - k, 3);
+        g.position.lerpVectors(o.anim.from, new THREE.Vector3(o.slotX, o.slotY, o.slotZ), ease);
+        g.scale.setScalar(ORN_SCALE * (0.2 + ease * 0.8));
+        if (k >= 1) { o.anim = null; g.scale.setScalar(ORN_SCALE); }
+      }
+      if (g.userData.glow) {
+        g.userData.glow.material.opacity = 0.4 + Math.sin(t * 2.6 + ph) * 0.16;
+      }
+
+      /* 강조 모션 — 금빛으로 통통 튀며 매달리기 */
+      if (o.hl) {
+        const h = o.hl;
+        h.t += dt;
+        const ht = h.t - h.delay;
+        if (ht >= h.dur) {
+          world.clearOrnamentHighlight(o.data.id);
+        } else if (ht > 0) {
+          const k = Math.min(1, ht / h.dur);
+          const fadeOut = 1 - smoothstep(0.66, 1, k);
+          const amp = Math.exp(-ht * 0.8) * fadeOut;
+          const beat = Math.sin(ht * 5.6);
+          const bs = h.baseScale;
+          // 위아래로 통통 튀며 크게 부풀었다 줄어든다
+          g.position.set(o.slotX, o.slotY + Math.abs(beat) * 0.5 * amp, o.slotZ);
+          const pop = bs * (1 + 0.45 * amp);
+          g.scale.set(pop * (1 - 0.07 * beat * amp), pop * (1 + 0.11 * beat * amp), pop * (1 - 0.07 * beat * amp));
+          g.rotation.z = h.baseRotZ + Math.sin(ht * 4.4) * 0.45 * amp;
+          g.rotation.y = h.baseRotY + Math.sin(ht * 2.7) * 0.6 * (1 - Math.exp(-ht * 1.8)) * fadeOut;
+
+          const fx = o.hlFx;
+          if (fx) {
+            for (let ri = 0; ri < fx.rings.length; ri++) {
+              const sp = fx.rings[ri];
+              const rt = (ht - ri * 0.26) / 0.95;
+              if (rt > 0 && rt < 1) {
+                const s = 0.55 + rt * 2.9;
+                sp.scale.set(s, s, 1);
+                sp.material.opacity = Math.pow(1 - rt, 1.5) * 0.9;
+              } else if (rt >= 1 && sp.material.opacity !== 0) {
+                sp.material.opacity = 0;
+              }
+            }
+            const hp = 0.3 + 0.7 * amp;
+            fx.halo.material.opacity = 0.62 * hp;
+            const hs = 1.5 + 1.3 * (1 - amp);
+            fx.halo.scale.set(hs, hs, 1);
+            for (const sp of fx.sparks) {
+              const st = ht - 0.12 - sp.userData.lag;
+              if (st <= 0) continue;
+              const span = 0.95;
+              const p = Math.min(1, st / span);
+              const dist = p * (1.05 + sp.userData.spd * 0.85);
+              sp.position.copy(sp.userData.dir).multiplyScalar(dist);
+              sp.position.y += Math.sin(p * Math.PI) * 0.18;
+              const sc = 0.3 * (1 - p * 0.75) * (0.7 + sp.userData.spd * 0.5);
+              sp.scale.set(sc, sc, 1);
+              sp.material.rotation += sp.userData.spin * dt;
+              sp.material.opacity = Math.sin(Math.min(1, p * 1.1) * Math.PI) * 0.95;
+            }
+            if (o.hlLight) o.hlLight.intensity = 15 * amp;
+            if (g.userData.glow) {
+              g.userData.glow.material.opacity = Math.min(1, g.userData.glow.material.opacity + 0.5 * amp);
+              const gs = 2.0 + 1.7 * amp;
+              g.userData.glow.scale.set(gs, gs, 1);
+            }
+          }
+        }
+      }
+    });
+    // 눈사람
+    world.snowmen.forEach((s) => {
+      if (s.melting != null) {
+        s.melting = Math.min(1, s.melting + dt * 1.9);
+        const k = Math.max(0.001, 1 - s.melting);
+        s.group.scale.setScalar(k);
+        s.group.position.y = s.baseY - s.melting * 0.45;
+        s.group.rotation.z = Math.sin(s.melting * 15) * 0.12 * k;
+        if (s.melting >= 1) { scene.remove(s.group); s.dead = true; }
+        return;
+      }
+      if (s.pop != null && s.pop < 1) {
+        s.pop = Math.min(1, s.pop + dt * 2.6);
+        const e = 1 - Math.pow(1 - s.pop, 3);
+        s.group.scale.setScalar(Math.max(0.001, e * (1 + 0.16 * Math.sin(s.pop * Math.PI))));
+      }
+      if (s.cooldown > 0) s.cooldown -= dt;
+      if (s.hitT > 0) {
+        s.hitT -= dt;
+        const k = Math.max(0, s.hitT) / 0.7;
+        s.group.rotation.z = Math.sin(t * 34) * 0.16 * k;
+        s.group.rotation.y = s.homeRot + Math.sin(t * 26) * 0.1 * k;
+      } else {
+        s.group.rotation.z *= 0.9;
+        s.group.rotation.y = s.homeRot + Math.sin(t * 0.7 + s.phase) * 0.05;
+      }
+    });
+    if (world.snowmen.some((s) => s.dead)) world.snowmen = world.snowmen.filter((s) => !s.dead);
+    // 눈오리
+    world.ducks.forEach((d) => {
+      if (d.melting != null) {
+        d.melting = Math.min(1, d.melting + dt * 2.2);
+        const k = Math.max(0.001, 1 - d.melting);
+        d.group.scale.setScalar(k);
+        d.group.position.y = d.baseY - d.melting * 0.22;
+        d.group.rotation.z = Math.sin(d.melting * 16) * 0.16 * k;
+        if (d.melting >= 1) { scene.remove(d.group); d.dead = true; }
+        return;
+      }
+      if (d.pop != null && d.pop < 1) {
+        d.pop = Math.min(1, d.pop + dt * 3.4);
+        const e = 1 - Math.pow(1 - d.pop, 3);
+        d.group.scale.setScalar(Math.max(0.001, e * (1 + 0.22 * Math.sin(d.pop * Math.PI))));
+      }
+      d.group.rotation.y = d.homeRot;
+      d.group.rotation.z = Math.sin(t * 1.7 + d.phase) * 0.022;
+    });
+    if (world.ducks.some((d) => d.dead)) world.ducks = world.ducks.filter((d) => !d.dead);
+    // 축음기
+    if (musicPlaying) world.gramophone.disc.rotation.y += dt * 4.2;
+    // 오로라
+    if (world.aurora) {
+      world.aurora.material.map.offset.x = (t * 0.004) % 1;
+      world.aurora.material.opacity = 0.26 + Math.sin(t * 0.4) * 0.07;
+    }
+    // 눈
+    {
+      const arr = snow.pos;
+      const cx = cameraPos.x, cz = cameraPos.z;
+      for (let i = 0; i < snow.count; i++) {
+        const iy = i * 3 + 1;
+        arr[iy] -= dt * snow.speed[i];
+        arr[i * 3] += Math.sin(t * 0.6 + snow.phase[i]) * dt * 0.5;
+        arr[i * 3 + 2] += Math.cos(t * 0.45 + snow.phase[i] * 1.3) * dt * 0.25;
+        if (arr[iy] < -3) arr[iy] = 28;
+        if (arr[i * 3] - cx > 33) arr[i * 3] -= 66;
+        else if (arr[i * 3] - cx < -33) arr[i * 3] += 66;
+        if (arr[i * 3 + 2] - cz > 33) arr[i * 3 + 2] -= 66;
+        else if (arr[i * 3 + 2] - cz < -33) arr[i * 3 + 2] += 66;
+      }
+      snow.points.geometry.attributes.position.needsUpdate = true;
+    }
+  };
+
+  world.snowResetScene = () => {};
+  return world;
+}
