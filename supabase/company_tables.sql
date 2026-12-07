@@ -38,7 +38,7 @@ create policy "company ornaments delete"
 
 grant select, insert, delete on public.company_tree_ornaments to anon, authenticated;
 
--- 2) 눈사람 · 눈오리 (2시간 동안 서버에 남김, 조회는 created_at >= 2시간 전) ---
+-- 2) 눈사람 · 눈오리 (6시간 동안 서버에 남김, 조회는 created_at >= 6시간 전) ---
 create table if not exists public.company_snow_creations (
   id          text        primary key,                  -- 클라이언트가 발급 (s…/d…)
   kind        text        not null,                     -- 'snowman' | 'duck'
