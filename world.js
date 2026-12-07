@@ -886,7 +886,7 @@ export function buildWorld(scene, renderer) {
 
   const woodTex = woodTexture();
   const plankTex = plankTexture();
-  const signTex = signTexture('메모 목록', 'tap · 오너먼트 메모');
+  const signTex = signTexture('트리 편지함', 'tap · 오너먼트 메모');
   const stoneTex = stoneTexture();
   const glowTex = glowTexture();
   const flakeTex = flakeTexture();
