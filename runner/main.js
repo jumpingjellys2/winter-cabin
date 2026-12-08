@@ -48,7 +48,7 @@ import {
   SPECIES, SPECIES_LABEL, SPECIES_EMOJI, FUR_TONES, SCARF_COLORS, SCARF_NAMES,
   HAT_TYPES, HAT_NAMES, HAT_NAMES_DEER, PRESETS, randomStyle, normalizeStyle,
   styleKey, buildPet, animateDeer,
-} from './characters.js?v=20261208co45';
+} from './characters.js?v=20261208co46';
 
 
 /* ------------------------------------------------------------------ DOM */
@@ -3285,7 +3285,6 @@ function syncPresence(payload) {
     if (!meta) continue;
     const id = meta.id || key;
     if (id === myId || deadIds.has(id)) continue;
-    if (meta.nick && meta.nick === myNick) continue;
     seen.add(id);
     const st = normalizeStyle(meta.style);
     setRoster(id, meta.nick, st);
@@ -3311,7 +3310,6 @@ function diffPresence(payload) {
     if (!meta) continue;
     const id = meta.id || key;
     if (id === myId || deadIds.has(id)) continue;
-    if (meta.nick && meta.nick === myNick) continue;
     const st = normalizeStyle(meta.style);
     setRoster(id, meta.nick, st);
     ensureAvatar(id, meta.nick || '루돌프', st);
