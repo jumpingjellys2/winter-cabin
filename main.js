@@ -3401,7 +3401,10 @@ function doJump() {
     ride.speed = Math.max(ride.speed, 6.2);
     playStepSfx(1.55);
     burst(player.pos.clone(), 16, 2.4, 2.8);
-    showBubble(deer.root, '히든 비행! 🛷✨', 2.2);
+    if (!ride.shownFlyBubble) {
+      ride.shownFlyBubble = true;
+      showBubble(deer.root, '히든 비행! 🛷✨', 2.2);
+    }
     broadcast('jump', {});
     return;
   }
