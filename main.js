@@ -11,7 +11,7 @@ import {
   SPECIES, SPECIES_LABEL, SPECIES_EMOJI, FUR_TONES, SCARF_COLORS, SCARF_NAMES,
   HAT_TYPES, HAT_NAMES, HAT_NAMES_DEER, PRESETS, randomStyle, normalizeStyle,
   styleKey, buildPet, animateDeer,
-} from './characters.js?v=20261208co22';
+} from './characters.js?v=20261208co38';
 
 
 /* ------------------------------------------------------------------ DOM */
@@ -4061,7 +4061,7 @@ function onResize() {
   document.documentElement.toggleAttribute('data-wide', w >= 760);
 }
 window.addEventListener('resize', onResize);
-window.addEventListener('orientationchange', () => setTimeout(onResize, 220));
+window.addEventListener('orientationchange', () => { setTimeout(onResize, 220); setTimeout(onResize, 460); });
 onResize();
 
 /* ------------------------------------------------------------------ 시작 */
@@ -4275,7 +4275,7 @@ function playStepSfx(k = 1) {
 
 function playThrowSfx() {
   try {
-    const ctx = ensureAudioCtx();
+    const ctx = sfxReady();
     if (!ctx) return;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -4286,14 +4286,14 @@ function playThrowSfx() {
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.linearRampToValueAtTime(0.08, t + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.095);
-    osc.connect(gain); gain.connect(sfxMaster || ctx.destination);
+    osc.connect(gain); gain.connect(sfxBusOf(ctx));
     osc.start(t); osc.stop(t + 0.10);
   } catch {}
 }
 
 function playSnowHitSfx(isPerson = false) {
   try {
-    const ctx = ensureAudioCtx();
+    const ctx = sfxReady();
     if (!ctx) return;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -4304,14 +4304,14 @@ function playSnowHitSfx(isPerson = false) {
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.linearRampToValueAtTime(isPerson ? 0.085 : 0.055, t + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
-    osc.connect(gain); gain.connect(sfxMaster || ctx.destination);
+    osc.connect(gain); gain.connect(sfxBusOf(ctx));
     osc.start(t); osc.stop(t + 0.09);
   } catch {}
 }
 
 function playJumpSfx() {
   try {
-    const ctx = ensureAudioCtx();
+    const ctx = sfxReady();
     if (!ctx) return;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -4322,14 +4322,14 @@ function playJumpSfx() {
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.linearRampToValueAtTime(0.075, t + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
-    osc.connect(gain); gain.connect(sfxMaster || ctx.destination);
+    osc.connect(gain); gain.connect(sfxBusOf(ctx));
     osc.start(t); osc.stop(t + 0.12);
   } catch {}
 }
 
 function playFlySfx() {
   try {
-    const ctx = ensureAudioCtx();
+    const ctx = sfxReady();
     if (!ctx) return;
     const t = ctx.currentTime;
     [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
@@ -4340,7 +4340,7 @@ function playFlySfx() {
       gain.gain.setValueAtTime(0.0001, t + i * 0.055);
       gain.gain.linearRampToValueAtTime(0.055, t + i * 0.055 + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.055 + 0.18);
-      osc.connect(gain); gain.connect(sfxMaster || ctx.destination);
+      osc.connect(gain); gain.connect(sfxBusOf(ctx));
       osc.start(t + i * 0.055); osc.stop(t + i * 0.055 + 0.20);
     });
   } catch {}
@@ -4348,7 +4348,7 @@ function playFlySfx() {
 
 function playSleighBellSfx() {
   try {
-    const ctx = ensureAudioCtx();
+    const ctx = sfxReady();
     if (!ctx) return;
     const t = ctx.currentTime;
     [0, 0.09].forEach((d, idx) => {
@@ -4359,7 +4359,7 @@ function playSleighBellSfx() {
       gain.gain.setValueAtTime(0.0001, t + d);
       gain.gain.linearRampToValueAtTime(0.05, t + d + 0.008);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.16);
-      osc.connect(gain); gain.connect(sfxMaster || ctx.destination);
+      osc.connect(gain); gain.connect(sfxBusOf(ctx));
       osc.start(t + d); osc.stop(t + d + 0.18);
     });
   } catch {}
@@ -4367,7 +4367,7 @@ function playSleighBellSfx() {
 
 function playChatSfx(isMine = true) {
   try {
-    const ctx = ensureAudioCtx();
+    const ctx = sfxReady();
     if (!ctx) return;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -4378,14 +4378,14 @@ function playChatSfx(isMine = true) {
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.linearRampToValueAtTime(0.048, t + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
-    osc.connect(gain); gain.connect(sfxMaster || ctx.destination);
+    osc.connect(gain); gain.connect(sfxBusOf(ctx));
     osc.start(t); osc.stop(t + 0.09);
   } catch {}
 }
 
 function playUiClickSfx() {
   try {
-    const ctx = ensureAudioCtx();
+    const ctx = sfxReady();
     if (!ctx) return;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -4396,7 +4396,7 @@ function playUiClickSfx() {
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.linearRampToValueAtTime(0.04, t + 0.006);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-    osc.connect(gain); gain.connect(sfxMaster || ctx.destination);
+    osc.connect(gain); gain.connect(sfxBusOf(ctx));
     osc.start(t); osc.stop(t + 0.055);
   } catch {}
 }
