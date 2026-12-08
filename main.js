@@ -48,7 +48,7 @@ import {
   SPECIES, SPECIES_LABEL, SPECIES_EMOJI, FUR_TONES, SCARF_COLORS, SCARF_NAMES,
   HAT_TYPES, HAT_NAMES, HAT_NAMES_DEER, PRESETS, randomStyle, normalizeStyle,
   styleKey, buildPet, animateDeer,
-} from './characters.js?v=20261208co43';
+} from './characters.js?v=20261208co44';
 
 
 /* ------------------------------------------------------------------ DOM */
@@ -1946,12 +1946,21 @@ function angDiff(a, b) {
 }
 
 /* ------------------------------------------------------------------ 음악 */
+const BGM_TRACKS = [
+  { src: './bgm_minihome.mp3', title: '포근한 겨울 오르골' },
+  { src: './bgm_winter_jazz.mp3', title: '따뜻한 크리스마스 재즈' },
+  { src: './bgm_snowy_lofi.mp3', title: '눈 내리는 밤 로파이' },
+];
+let bgmIdx = 0;
 const audio = SKIP.has('audio') ? null : (() => { const a = new Audio(); return a; })();
 if (audio) {
-  audio.src = './bgm_minihome.mp3';
-  audio.loop = true;
+  audio.src = BGM_TRACKS[0].src;
+  audio.loop = false;
   audio.volume = 0.32;        // 효과음과 겹쳐도 찢어지지 않게 낮게 (화면 녹화 대비)
   audio.preload = 'auto';
+  audio.addEventListener('ended', () => {
+    if (musicOn) nextBgmTrack(false);
+  });
 }
 let musicOn = false;
 let musicFailed = false;
@@ -1998,13 +2007,34 @@ function setMusic(on, isAuto = false) {
 function paintSound() {
   btnSound.textContent = musicOn ? '🔊' : '🔇';
   btnSound.classList.toggle('off', !musicOn);
-  if (ctxMusic) ctxMusic.querySelector('.lbl').textContent = musicOn ? '음악 끄기' : '축음기 켜기';
+  if (ctxMusic) ctxMusic.querySelector('.lbl').textContent = musicOn ? '다음 브금 🎶' : '축음기 켜기';
+}
+
+function nextBgmTrack(showToast = true) {
+  bgmIdx = (bgmIdx + 1) % BGM_TRACKS.length;
+  const tr = BGM_TRACKS[bgmIdx];
+  if (audio) {
+    audio.src = tr.src;
+    if (musicOn) {
+      const p = audio.play();
+      if (p && p.catch) p.catch(() => {});
+    }
+  }
+  if (showToast) toast(`🎶 지금 재생 중: ${tr.title}`, 2200);
 }
 
 function toggleMusic() { setMusic(!musicOn); }
+function onGramophoneTap() {
+  if (!musicOn) {
+    setMusic(true);
+    toast(`🎶 지금 재생 중: ${BGM_TRACKS[bgmIdx].title}`, 2200);
+  } else {
+    nextBgmTrack(true);
+  }
+}
 
 btnSound.addEventListener('click', (e) => { e.stopPropagation(); toggleMusic(); });
-if (ctxMusic) ctxMusic.addEventListener('click', (e) => { e.stopPropagation(); toggleMusic(); });
+if (ctxMusic) ctxMusic.addEventListener('click', (e) => { e.stopPropagation(); onGramophoneTap(); });
 if (audio) audio.addEventListener('error', () => { musicFailed = true; musicOn = false; paintSound(); });
 
 /* ------------------------------------------------------------------ 공유 저장소 */
@@ -3455,7 +3485,7 @@ function contextAction() {
   if (dist2(player.pos, world.firePos) < 5.4) { startRoast(); return; }
   if (nearestSled(4.2)) { startSled(); return; }
   if (dist2(player.pos, world.interactives.sign.pos) < 4.2) { openList(); return; }
-  if (dist2(player.pos, world.gramophone.pos) < 3.4) { toggleMusic(); return; }
+  if (dist2(player.pos, world.gramophone.pos) < 3.4) { onGramophoneTap(); return; }
 }
 
 function updateContextUI() {
